@@ -54,6 +54,7 @@ struct CloudWebView: UIViewRepresentable {
 
         let target = buildAppURL()
         context.coordinator.lastReload = reloadTrigger
+        context.coordinator.lastFit = edgeToEdgeFit
         context.coordinator.loadedURL = target
         webView.load(URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
         return webView
@@ -61,6 +62,11 @@ struct CloudWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         let target = buildAppURL()
+        if context.coordinator.lastFit != edgeToEdgeFit {
+            context.coordinator.lastFit = edgeToEdgeFit
+            let fitValue = edgeToEdgeFit ? "fill" : "contain"
+            webView.evaluateJavaScript("try { localStorage.setItem('ug_display_fit', '\(fitValue)'); } catch(e) {}", completionHandler: nil)
+        }
         if context.coordinator.loadedURL != target {
             context.coordinator.loadedURL = target
             webView.load(URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
@@ -73,6 +79,7 @@ struct CloudWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         var parent: CloudWebView
         var lastReload: Int = 0
+        var lastFit: Bool = true
         var loadedURL: URL?
 
         init(_ parent: CloudWebView) {

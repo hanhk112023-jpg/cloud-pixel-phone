@@ -1357,6 +1357,10 @@
     }
   });
 
+  document.getElementById('mobileHud')?.addEventListener('click', () => {
+    openModal('quickMenuModal');
+  });
+
   bubble.addEventListener('pointerup', () => {
     if (!bDrag) return;
     bDrag = false;
@@ -1365,7 +1369,7 @@
     } else {
       const curLeft = parseFloat(bubble.style.left) || 0;
       bubble.style.transition = 'left 0.22s ease';
-      bubble.style.left = curLeft < window.innerWidth / 2 ? '12px' : `${window.innerWidth - 58}px`;
+      bubble.style.left = curLeft < window.innerWidth / 2 ? '6px' : `${window.innerWidth - 40}px`;
       setTimeout(() => { bubble.style.transition = ''; }, 240);
     }
   });
