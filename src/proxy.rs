@@ -37,6 +37,7 @@ pub struct VmessProfile {
 pub struct XrayManager {
     child: Mutex<Option<Child>>,
     active_profile: Mutex<Option<VmessProfile>>,
+    transparent_status: Mutex<String>,
 }
 
 impl XrayManager {
@@ -46,6 +47,10 @@ impl XrayManager {
 
     pub async fn active_profile(&self) -> Option<VmessProfile> {
         self.active_profile.lock().await.clone()
+    }
+
+    pub async fn transparent_status(&self) -> String {
+        self.transparent_status.lock().await.clone()
     }
 
     pub async fn is_running(&self) -> bool {
@@ -67,6 +72,7 @@ impl XrayManager {
             let _ = c.kill().await;
         }
         *self.active_profile.lock().await = None;
+        *self.transparent_status.lock().await = "off".to_string();
         clear_redroid_transparent_proxy().await;
 
         if adb.is_device_ready().await {
@@ -124,21 +130,35 @@ impl XrayManager {
         if adb.is_device_ready().await {
             // CÁCH 1 (TỐT NHẤT CHO REDROID): Transparent Proxy tầng nhân Linux (iptables REDIRECT -> dokodemo-door:12345)
             // -> 100% mọi app (kể cả app bỏ qua/chặn http_proxy như 789Live, game Unity, raw TCP) đều đi qua IP VMess vô hình!
-            let is_docker_redroid = match adb.run(&["shell", "ip addr show eth0"], 3).await {
-                Ok((true, out, _)) => out.contains("inet 172."),
-                _ => false,
+            let eth0_out = match adb.run(&["shell", "ip addr show eth0"], 3).await {
+                Ok((true, out, _)) => out,
+                Ok((false, out, err)) => format!("eth0_err:{} {}", err, out),
+                Err(e) => format!("eth0_exc:{}", e),
             };
+            let is_docker_redroid = eth0_out.contains("inet 172.");
 
-            if is_docker_redroid && setup_redroid_transparent_proxy(&profile.address).await {
-                // Xóa sạch global http_proxy để app chống proxy (anti-proxy/OBS_SEC) không phát hiện!
-                let _ = adb
-                    .run(&["shell", "settings", "put", "global", "http_proxy", ":0"], 4)
-                    .await;
-                info!(
-                    "Đã bật Transparent Kernel Proxy (iptables -> Xray :{}) cho toàn bộ Redroid Android (vượt 100% anti-proxy)!",
-                    XRAY_TPROXY_PORT
+            if is_docker_redroid {
+                let (ok, detail) = setup_redroid_transparent_proxy(&profile.address).await;
+                if ok {
+                    *self.transparent_status.lock().await =
+                        format!("active (iptables REDIRECT -> :{})", XRAY_TPROXY_PORT);
+                    // Xóa sạch global http_proxy để app chống proxy (anti-proxy/OBS_SEC) không phát hiện!
+                    let _ = adb
+                        .run(&["shell", "settings", "put", "global", "http_proxy", ":0"], 4)
+                        .await;
+                    info!(
+                        "Đã bật Transparent Kernel Proxy (iptables -> Xray :{}) cho toàn bộ Redroid Android!",
+                        XRAY_TPROXY_PORT
+                    );
+                    return Ok(profile);
+                } else {
+                    *self.transparent_status.lock().await = format!("iptables_failed: {}", detail);
+                }
+            } else {
+                *self.transparent_status.lock().await = format!(
+                    "not_redroid: {}",
+                    eth0_out.chars().take(120).collect::<String>()
                 );
-                return Ok(profile);
             }
 
             // CÁCH 2 (Fallback cho Android Emulator / máy không có quyền iptables): gắn HTTP Proxy trực tiếp
@@ -397,7 +417,7 @@ pub fn build_xray_config(p: &VmessProfile) -> Value {
 }
 
 /// Chuyển hướng trong suốt 100% lưu lượng TCP từ container Redroid (172.17.0.0/16) vào Xray dokodemo-door:12345
-async fn setup_redroid_transparent_proxy(vmess_host: &str) -> bool {
+async fn setup_redroid_transparent_proxy(vmess_host: &str) -> (bool, String) {
     let safe_host: String = vmess_host
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
@@ -439,7 +459,7 @@ $IPT -C INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || \
     if !ok {
         warn!("Không thể cài iptables transparent proxy: {}", err);
     }
-    ok
+    (ok, err)
 }
 
 async fn clear_redroid_transparent_proxy() {

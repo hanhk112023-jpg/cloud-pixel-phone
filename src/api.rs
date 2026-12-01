@@ -833,6 +833,8 @@ async fn api_ip_info(State(state): State<Arc<AppState>>) -> Json<serde_json::Val
     }
     cmd.arg("https://ipinfo.io/json");
 
+    let transparent_status = state.xray.transparent_status().await;
+
     if let Ok(res) = cmd.output().await {
         if res.status.success() {
             if let Ok(mut val) = serde_json::from_slice::<serde_json::Value>(&res.stdout) {
@@ -840,6 +842,10 @@ async fn api_ip_info(State(state): State<Arc<AppState>>) -> Json<serde_json::Val
                     obj.insert("success".into(), serde_json::json!(true));
                     obj.insert("android_proxy".into(), serde_json::json!(current_proxy));
                     obj.insert("xray_active".into(), serde_json::json!(xray_running));
+                    obj.insert(
+                        "transparent_status".into(),
+                        serde_json::json!(transparent_status),
+                    );
                     obj.insert(
                         "vmess_title".into(),
                         serde_json::json!(active_vmess.map(|p| p.title).unwrap_or_default()),

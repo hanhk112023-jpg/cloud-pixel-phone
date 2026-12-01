@@ -55,11 +55,34 @@ if [ -n "$SG_PROXY" ] && [ -z "$VMESS_JSON" ] && command -v adb >/dev/null 2>&1;
     fi
 fi
 
-# 4. Kiểm tra trạng thái Transparent Kernel Proxy (iptables -> Xray :12345) & in thông tin IP thực tế
-if command -v iptables >/dev/null 2>&1 || [ -x /usr/sbin/iptables ]; then
-    echo "🔍 Kiểm tra quy tắc Transparent Proxy (UG_XRAY):"
-    $SUDO /usr/sbin/iptables -t nat -L UG_XRAY -n 2>/dev/null || $SUDO iptables -t nat -L UG_XRAY -n 2>/dev/null || echo "  (chưa có chain UG_XRAY)"
+# 4. Đảm bảo Transparent Kernel Proxy (iptables REDIRECT -> Xray :12345) luôn bật cho Redroid Docker!
+if [ -n "$VMESS_JSON" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "ugcloud-android"; then
+    VMESS_HOST=$(python3 -c 'import json,os; d=json.loads(os.environ["VMESS_JSON"]); print(d.get("host") or d.get("add") or "")' 2>/dev/null || true)
+    IPT=$($SUDO which iptables 2>/dev/null || echo "/usr/sbin/iptables")
+    if [ -x "$IPT" ]; then
+        $SUDO "$IPT" -t nat -N UG_XRAY 2>/dev/null || true
+        $SUDO "$IPT" -t nat -F UG_XRAY
+        for net in 0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
+            $SUDO "$IPT" -t nat -A UG_XRAY -d "$net" -j RETURN
+        done
+        if [ -n "$VMESS_HOST" ]; then
+            VMESS_IP="$VMESS_HOST"
+            if ! echo "$VMESS_IP" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+                VMESS_IP=$(getent ahostsv4 "$VMESS_HOST" 2>/dev/null | awk '{print $1; exit}' || true)
+            fi
+            [ -n "$VMESS_IP" ] && $SUDO "$IPT" -t nat -A UG_XRAY -d "${VMESS_IP}/32" -j RETURN
+        fi
+        $SUDO "$IPT" -t nat -A UG_XRAY -p tcp -j REDIRECT --to-ports 12345
+        while $SUDO "$IPT" -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
+        $SUDO "$IPT" -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY
+        $SUDO "$IPT" -C INPUT -s 172.17.0.0/16 -p tcp --dport 12345 -j ACCEPT 2>/dev/null || \
+            $SUDO "$IPT" -I INPUT 1 -s 172.17.0.0/16 -p tcp --dport 12345 -j ACCEPT || true
+        adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
+        echo "✅ Đã áp dụng trực tiếp Transparent Kernel Proxy (iptables -> Xray :12345) & xóa http_proxy :0!"
+        $SUDO "$IPT" -t nat -L UG_XRAY -n || true
+    fi
 fi
+
 grep -iE "xray|vmess|transparent|iptables|http_proxy" /tmp/rust_cloud_phone.log 2>/dev/null | tail -n 10 || true
 curl -s -m 6 "http://127.0.0.1:${APP_PORT}/api/ip" || true
 echo ""
