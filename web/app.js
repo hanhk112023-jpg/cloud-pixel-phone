@@ -812,10 +812,55 @@
   });
 
   document.getElementById('btnFullscreen').addEventListener('click', toggleImmersive);
-  document.getElementById('qExitFull').addEventListener('click', () => {
+  document.getElementById('qExitFull')?.addEventListener('click', () => {
     closeAllModals();
     exitImmersive();
   });
+
+  // IP REGION & SINGAPORE PROXY MODAL
+  const ipInfoReadout = document.getElementById('ipInfoReadout');
+  const proxyInput = document.getElementById('proxyInput');
+
+  async function openProxyModal() {
+    openModal('proxyModal');
+    ipInfoReadout.textContent = 'Đang kiểm tra IP hiện tại...';
+    try {
+      const resp = await fetch('/api/ip');
+      const d = await resp.json();
+      const loc = [d.country, d.city].filter(Boolean).join(' · ');
+      ipInfoReadout.textContent = `${d.ip || '?'} (${loc || 'Unknown'})`;
+      if (d.android_proxy) proxyInput.value = d.android_proxy;
+    } catch (e) {
+      ipInfoReadout.textContent = 'Không lấy được IP';
+    }
+  }
+
+  document.getElementById('qOpenProxy')?.addEventListener('click', openProxyModal);
+  document.getElementById('btnApplyProxy')?.addEventListener('click', async () => {
+    const proxy = proxyInput.value.trim();
+    const resp = await fetch('/api/proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proxy })
+    });
+    const d = await resp.json();
+    showToast(d.success ? d.message : `Lỗi: ${d.error}`);
+    closeAllModals();
+  });
+  document.getElementById('btnClearProxy')?.addEventListener('click', async () => {
+    proxyInput.value = '';
+    const resp = await fetch('/api/proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proxy: '' })
+    });
+    const d = await resp.json();
+    showToast(d.success ? d.message : `Lỗi: ${d.error}`);
+    closeAllModals();
+  });
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   function toggleImmersive() {
     if (appEl.classList.contains('immersive')) {

@@ -445,10 +445,25 @@
         <svg viewBox="0 0 24 24"><path d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A7.92 7.92 0 0 1 20 12a8 8 0 1 1-16 0c0-2.59 1.23-4.9 3.14-6.38L5.72 4.2A9.97 9.97 0 0 0 2 12a10 10 0 0 0 20 0c0-3.16-1.43-5.99-3.72-7.83h-.45z"/></svg>
         <span>Nguồn</span>
       </button>
-      <button class="q-btn" id="qExitFull">
-        <svg viewBox="0 0 24 24"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
-        <span>Thu nhỏ</span>
+      <button class="q-btn" id="qOpenProxy">
+        <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+        <span>IP Sing</span>
       </button>
+    </div>
+  </div>
+
+  <!-- MODAL 6: KIỂM TRA IP & PROXY SINGAPORE -->
+  <div class="ug-modal" id="proxyModal" role="dialog" aria-label="Đổi IP Proxy Singapore">
+    <div class="modal-head">
+      <h3>Kiểm Tra IP & Proxy Singapore</h3>
+      <button class="close-x" data-close="proxyModal">✕</button>
+    </div>
+    <div class="coord-readout mono" id="ipInfoReadout">Đang kiểm tra IP máy chủ...</div>
+    <p class="modal-desc">Nhập Proxy HTTP Singapore (dạng <code>ip:port</code>) để đổi IP cho trình duyệt/ứng dụng Android ngay lập tức (hoặc bỏ trống để tắt).</p>
+    <input type="text" id="proxyInput" class="ug-input mono" placeholder="vd: 128.199.x.x:8080">
+    <div class="modal-foot">
+      <button class="btn-sec" id="btnClearProxy">Tắt Proxy</button>
+      <button class="btn-pri" id="btnApplyProxy">Áp Dụng IP</button>
     </div>
   </div>
 

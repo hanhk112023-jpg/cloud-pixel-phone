@@ -52,6 +52,9 @@ wait_for_boot() {
 
 start_emulator() {
     local extra_args=("$@")
+    if [ -n "${SG_PROXY:-}" ]; then
+        extra_args+=(-http-proxy "$SG_PROXY")
+    fi
     rm -f /tmp/emulator.log
     nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd "$AVD_NAME" \
         -no-window \
@@ -90,7 +93,7 @@ fi
 
 if [ "$BOOTED_FROM_SNAPSHOT" -eq 0 ]; then
     echo "============================================================"
-    echo "🚀 Khởi động Android Emulator (Cold Boot với ${CPU_CORES} vCPU KVM)..."
+    echo "🚀 Khởi động Android Emulator (Cold Boot 720x1600 · ${CPU_CORES} vCPU KVM)..."
     echo "============================================================"
     start_emulator -no-snapshot-load
     if ! wait_for_boot 240; then
@@ -99,16 +102,17 @@ if [ "$BOOTED_FROM_SNAPSHOT" -eq 0 ]; then
         exit 1
     fi
 
-    # Tinh chỉnh nhanh + lưu Quick Boot Snapshot cho các lần mở máy sau (8-15s!)
+    # Tinh chỉnh hiệu năng cao (tắt blur/animation nặng -> tăng FPS gấp 2-3 lần)
     adb shell settings put global stay_on_while_plugged_in 3 || true
     adb shell settings put system screen_off_timeout 2147483647 || true
+    adb shell settings put global disable_window_blurs 1 || true
     adb shell settings put global window_animation_scale 0.0 || true
     adb shell settings put global transition_animation_scale 0.0 || true
     adb shell settings put global animator_duration_scale 0.0 || true
     adb shell locksettings set-disabled true || true
     adb shell wm dismiss-keyguard || true
-    adb shell wm size 1080x2400 || true
-    adb shell wm density 420 || true
+    adb shell wm size 720x1600 || true
+    adb shell wm density 320 || true
     adb shell input keyevent 3 || true
     sleep 2
 

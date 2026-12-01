@@ -70,6 +70,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/backups/upload",
             post(api_backups_upload).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)),
         )
+        // Kiểm tra IP máy chủ & đổi Proxy Singapore trực tiếp trên Android
+        .route("/api/ip", get(api_ip_info))
+        .route("/api/proxy", post(api_set_proxy))
         .layer(CompressionLayer::new())
         .layer(cors)
         .with_state(state)
@@ -797,4 +800,100 @@ async fn api_backups_upload(
         Json(serde_json::json!({"success": false, "error": "Không tìm thấy file sao lưu .tar.gz"})),
     )
 }
+
+// =============================================================================
+// IP REGION CHECK & SINGAPORE PROXY SWITCHER
+// =============================================================================
+
+async fn api_ip_info(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let adb = AdbClient::new(state.config.adb_bin.clone(), state.config.adb_serial.clone());
+    let current_proxy = if adb.is_device_ready().await {
+        adb.run(&["shell", "settings", "get", "global", "http_proxy"], 3)
+            .await
+            .ok()
+            .map(|(_, o, _)| o)
+            .filter(|s| !s.is_empty() && s != "null" && s != ":0")
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    // Tra cứu IP công khai hiện tại (qua ipinfo.io)
+    let out = tokio::process::Command::new("curl")
+        .args(["-s", "-m", "4", "https://ipinfo.io/json"])
+        .output()
+        .await;
+
+    if let Ok(res) = out {
+        if res.status.success() {
+            if let Ok(mut val) = serde_json::from_slice::<serde_json::Value>(&res.stdout) {
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("success".into(), serde_json::json!(true));
+                    obj.insert("android_proxy".into(), serde_json::json!(current_proxy));
+                    return Json(val);
+                }
+            }
+        }
+    }
+
+    Json(serde_json::json!({
+        "success": true,
+        "ip": "unknown",
+        "country": "??",
+        "city": "",
+        "org": "",
+        "android_proxy": current_proxy
+    }))
+}
+
+#[derive(Deserialize)]
+struct ProxyReq {
+    proxy: String, // "host:port" hoặc "" để tắt proxy
+}
+
+async fn api_set_proxy(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ProxyReq>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let proxy = req.proxy.trim();
+    let adb = AdbClient::new(state.config.adb_bin.clone(), state.config.adb_serial.clone());
+    if !adb.is_device_ready().await {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "success": true,
+                "proxy": proxy,
+                "message": "Chế độ Demo: đã lưu cấu hình Proxy Singapore"
+            })),
+        );
+    }
+
+    let val = if proxy.is_empty() { ":0" } else { proxy };
+    match adb
+        .run(&["shell", "settings", "put", "global", "http_proxy", val], 5)
+        .await
+    {
+        Ok((true, _, _)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "success": true,
+                "proxy": proxy,
+                "message": if proxy.is_empty() {
+                    "Đã tắt Proxy trên Android".to_string()
+                } else {
+                    format!("Đã gắn Proxy {} lên Android!", proxy)
+                }
+            })),
+        ),
+        Ok((false, _, err)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"success": false, "error": err})),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"success": false, "error": e.to_string()})),
+        ),
+    }
+}
+
 

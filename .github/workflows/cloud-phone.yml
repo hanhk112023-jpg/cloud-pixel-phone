@@ -50,6 +50,18 @@ on:
         description: 'Tự động cài đặt APK (Tùy chọn: Nhập link trực tiếp tải file .apk)'
         required: false
         default: ''
+      sg_proxy:
+        description: 'Proxy Singapore cho Android (Tùy chọn, dạng host:port để đổi IP sang Singapore)'
+        required: false
+        default: ''
+      runner_mode:
+        description: 'Máy chủ chạy (ubuntu-latest = GitHub Mỹ miễn phí | self-hosted = VPS Singapore Ping 25ms)'
+        required: true
+        default: 'ubuntu-latest'
+        type: choice
+        options:
+          - 'ubuntu-latest'
+          - 'self-hosted'
 
 # KHÔNG hủy phiên đang chạy để đảm bảo phiên cũ kịp sao lưu xong rồi phiên 24/7 kế tiếp mới tiếp quản!
 concurrency:
@@ -58,9 +70,9 @@ concurrency:
 
 jobs:
   launch-phone:
-    name: ⚡ UGPixel Cloud Phone 24/7 (Debian 12 Slim · Turbo Boot)
+    name: ⚡ UGPixel Cloud Phone 24/7 (Debian 12 · 720p60 Sharp)
     if: ${{ github.event_name == 'workflow_dispatch' || vars.AUTO_24_7 != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner_mode || 'ubuntu-latest' }}
     container:
       image: debian:bookworm-slim
       options: --device /dev/kvm --privileged -v /usr/local/lib/android/sdk:/opt/host-android-sdk:ro
@@ -70,6 +82,8 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      WG_CONFIG_B64: ${{ secrets.WG_CONFIG_B64 }}
+      SG_PROXY: ${{ inputs.sg_proxy || secrets.SG_PROXY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       DEVICE_MODEL: ${{ inputs.device_model || 'Google Pixel 10 Pro' }}
@@ -95,11 +109,11 @@ jobs:
             /opt/android-sdk/emulator
           key: debian12-sysimg-emu-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v2
 
-      - name: ⚡ Cache Warm AVD + Quick Boot Snapshot (Boot chỉ 8-15 giây!)
+      - name: ⚡ Cache Warm AVD + Quick Boot Snapshot (720x1600 60FPS · Boot 8-15 giây!)
         uses: actions/cache@v4
         with:
           path: /opt/android-avd
-          key: debian12-avd-quickboot-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v1
+          key: debian12-avd-quickboot-720p-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v2
 
       - name: ⚡ Cài Debian 12 Runtime, Gắn Host SDK & Tải Binary Rust Prebuilt (1 giây)
         run: |
@@ -120,7 +134,7 @@ jobs:
             cargo build --release
           fi
 
-      - name: 🚀 Mở Web UGPhone + Tunnel SONG SONG với Khởi Động Android (Quick Boot)
+      - name: 🚀 Mở Web UGPhone + Tunnel SONG SONG với Khởi Động Android (720p60 Sharp)
         run: |
           export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
 
@@ -128,6 +142,7 @@ jobs:
           bash scripts/tunnel.sh
           bash scripts/launch-emulator.sh "pixel10"
           bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
+          bash scripts/setup-singapore-ip.sh "${SG_PROXY:-}" || true
 
           if [ "${{ inputs.auto_restore_backup != false }}" = "true" ]; then
             bash scripts/restore-data.sh || true

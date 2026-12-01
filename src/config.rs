@@ -101,23 +101,23 @@ impl QualityPreset {
         }
     }
 
-    /// Chiều dài cạnh lớn nhất cho scrcpy-server
+    /// Chiều dài cạnh lớn nhất cho scrcpy-server (khớp 1:1 độ phân giải 720x1600 để cực sắc nét)
     pub fn scrcpy_max_size(&self) -> u32 {
         match self {
-            Self::VnTurbo => 1200, // 540x1200 — cực sắc nét trên khung dọc mà nhẹ gấp 4 lần 1080p
-            Self::Balanced => 1600, // 720x1600
-            Self::Ultra => 2400,    // 1080x2400 native
-            Self::Saver => 960,     // 432x960
+            Self::VnTurbo => 1600,  // 720x1600 native 1:1 sắc nét, mượt 60 FPS
+            Self::Balanced => 1600, // 720x1600 bitrate cao
+            Self::Ultra => 2400,    // 1080x2400 siêu nét
+            Self::Saver => 1280,    // 576x1280 cho 4G yếu
         }
     }
 
-    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec
+    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec (tăng bitrate chống nhòe chữ/game)
     pub fn video_bit_rate(&self) -> u32 {
         match self {
-            Self::VnTurbo => 1_400_000,  // 1.4 Mbps
-            Self::Balanced => 2_800_000, // 2.8 Mbps
-            Self::Ultra => 5_000_000,    // 5.0 Mbps
-            Self::Saver => 650_000,      // 650 Kbps
+            Self::VnTurbo => 3_200_000,  // 3.2 Mbps sắc nét
+            Self::Balanced => 4_800_000, // 4.8 Mbps HD rõ nét
+            Self::Ultra => 7_500_000,    // 7.5 Mbps siêu nét
+            Self::Saver => 1_400_000,    // 1.4 Mbps tiết kiệm
         }
     }
 
@@ -134,10 +134,10 @@ impl QualityPreset {
     /// Tỉ lệ scale & chất lượng JPEG cho Tier 2 Raw ADB fallback
     pub fn jpeg_profile(&self) -> (u32, u8) {
         match self {
-            Self::VnTurbo => (540, 68),
-            Self::Balanced => (680, 76),
-            Self::Ultra => (860, 84),
-            Self::Saver => (420, 56),
+            Self::VnTurbo => (640, 76),
+            Self::Balanced => (720, 82),
+            Self::Ultra => (900, 88),
+            Self::Saver => (480, 62),
         }
     }
 }

@@ -30,7 +30,7 @@ pub async fn run_capture_orchestrator(
             if tele_adb.is_device_ready().await {
                 if let Some((model, ver, bat, app)) = tele_adb.fetch_device_telemetry().await {
                     let mut st = tele_state.stats.write();
-                    if !model.is_empty() {
+                    if !model.is_empty() && !model.contains("sdk_gphone") {
                         st.model = model;
                     }
                     if !ver.is_empty() {

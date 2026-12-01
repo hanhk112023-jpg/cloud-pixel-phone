@@ -97,7 +97,7 @@ pub async fn run_scrcpy_session(
 
     *state.stream_mode.write() = StreamMode::ScrcpyH264;
     *state.device_size.write() = (width, height);
-    if !device_name.is_empty() {
+    if !device_name.is_empty() && !device_name.contains("sdk_gphone") {
         state.stats.write().model = device_name;
     }
 

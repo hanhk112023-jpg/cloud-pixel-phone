@@ -17,10 +17,10 @@ adb shell locksettings set-disabled true || true
 adb shell settings put secure lockscreen.disabled 1 || true
 adb shell wm dismiss-keyguard || true
 
-# Tinh chỉnh phần cứng chuẩn Pixel 10 Pro
-adb shell wm size 1080x2400 || true
-adb shell wm density 420 || true
-sleep 2
+# Tinh chỉnh độ phân giải 720x1600 (320 dpi) khớp 1:1 H.264 — cực sắc nét & mượt gấp 3 lần 1080p software GPU
+adb shell wm size 720x1600 || true
+adb shell wm density 320 || true
+sleep 1
 adb shell input keyevent 3 || true
 
 # Đặt tên thiết bị và nhà sản xuất Google (bảo đảm an toàn không crash script)
@@ -34,10 +34,11 @@ adb shell "setprop ro.product.device 'pixel10pro'" || true
 adb shell settings put global stay_on_while_plugged_in 3 || true
 adb shell settings put system screen_off_timeout 2147483647 || true
 
-# Tối ưu tốc độ animation cho cảm ứng mượt mà
-adb shell settings put global window_animation_scale 0.5 || true
-adb shell settings put global transition_animation_scale 0.5 || true
-adb shell settings put global animator_duration_scale 0.5 || true
+# Tắt blur & hiệu ứng nặng để FPS cực mượt trên SwiftShader KVM
+adb shell settings put global disable_window_blurs 1 || true
+adb shell settings put global window_animation_scale 0.0 || true
+adb shell settings put global transition_animation_scale 0.0 || true
+adb shell settings put global animator_duration_scale 0.0 || true
 
 # Cài đặt APK tự động nếu có truyền link
 if [ -n "$AUTO_INSTALL_APK" ]; then
