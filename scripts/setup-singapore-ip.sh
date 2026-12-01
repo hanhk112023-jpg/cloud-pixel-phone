@@ -55,6 +55,11 @@ if [ -n "$SG_PROXY" ] && [ -z "$VMESS_JSON" ] && command -v adb >/dev/null 2>&1;
     fi
 fi
 
-# 4. In thông tin IP thực tế (tự đi qua Xray 10809 nếu VMess đang bật)
+# 4. Kiểm tra trạng thái Transparent Kernel Proxy (iptables -> Xray :12345) & in thông tin IP thực tế
+if command -v iptables >/dev/null 2>&1 || [ -x /usr/sbin/iptables ]; then
+    echo "🔍 Kiểm tra quy tắc Transparent Proxy (UG_XRAY):"
+    $SUDO /usr/sbin/iptables -t nat -L UG_XRAY -n 2>/dev/null || $SUDO iptables -t nat -L UG_XRAY -n 2>/dev/null || echo "  (chưa có chain UG_XRAY)"
+fi
+grep -iE "xray|vmess|transparent|iptables|http_proxy" /tmp/rust_cloud_phone.log 2>/dev/null | tail -n 10 || true
 curl -s -m 6 "http://127.0.0.1:${APP_PORT}/api/ip" || true
 echo ""

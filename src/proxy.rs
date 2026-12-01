@@ -124,11 +124,10 @@ impl XrayManager {
         if adb.is_device_ready().await {
             // CÁCH 1 (TỐT NHẤT CHO REDROID): Transparent Proxy tầng nhân Linux (iptables REDIRECT -> dokodemo-door:12345)
             // -> 100% mọi app (kể cả app bỏ qua/chặn http_proxy như 789Live, game Unity, raw TCP) đều đi qua IP VMess vô hình!
-            let is_docker_redroid = matches!(
-                adb.run(&["shell", "ip addr show eth0 | grep -q '172\\.'"], 3)
-                    .await,
-                Ok((true, _, _))
-            );
+            let is_docker_redroid = match adb.run(&["shell", "ip addr show eth0"], 3).await {
+                Ok((true, out, _)) => out.contains("inet 172."),
+                _ => false,
+            };
 
             if is_docker_redroid && setup_redroid_transparent_proxy(&profile.address).await {
                 // Xóa sạch global http_proxy để app chống proxy (anti-proxy/OBS_SEC) không phát hiện!
@@ -406,33 +405,39 @@ async fn setup_redroid_transparent_proxy(vmess_host: &str) -> bool {
 
     let script = format!(
         r#"
-set -e
-IPT="iptables"
-command -v iptables >/dev/null 2>&1 || exit 1
-$IPT -t nat -N UG_XRAY 2>/dev/null || $IPT -t nat -F UG_XRAY
+export PATH="/usr/sbin:/sbin:/usr/bin:/bin:$PATH"
+IPT=$(command -v iptables || command -v iptables-nft || command -v iptables-legacy || true)
+if [ -z "$IPT" ]; then
+  echo "iptables binary not found" >&2
+  exit 1
+fi
+if ! $IPT -t nat -L UG_XRAY >/dev/null 2>&1; then
+  $IPT -t nat -N UG_XRAY || exit 1
+fi
+$IPT -t nat -F UG_XRAY || exit 1
 for net in 0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
-  $IPT -t nat -A UG_XRAY -d "$net" -j RETURN
+  $IPT -t nat -A UG_XRAY -d "$net" -j RETURN || exit 1
 done
 VMESS_IP="{host}"
 if ! echo "$VMESS_IP" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
   VMESS_IP=$(getent ahostsv4 "{host}" 2>/dev/null | awk '{{print $1; exit}}' || true)
 fi
 if [ -n "$VMESS_IP" ]; then
-  $IPT -t nat -A UG_XRAY -d "${{VMESS_IP}}/32" -j RETURN
+  $IPT -t nat -A UG_XRAY -d "${{VMESS_IP}}/32" -j RETURN || exit 1
 fi
-$IPT -t nat -A UG_XRAY -p tcp -j REDIRECT --to-ports {port}
+$IPT -t nat -A UG_XRAY -p tcp -j REDIRECT --to-ports {port} || exit 1
 while $IPT -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
-$IPT -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY
+$IPT -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY || exit 1
 $IPT -C INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || \
-  $IPT -I INPUT 1 -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT
+  $IPT -I INPUT 1 -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT || true
 "#,
         host = safe_host,
         port = XRAY_TPROXY_PORT
     );
 
-    let ok = run_privileged_sh(&script).await;
+    let (ok, err) = run_privileged_sh(&script).await;
     if !ok {
-        warn!("Không thể cài iptables transparent proxy (thiếu quyền root/sudo) — sẽ dùng HTTP Proxy fallback");
+        warn!("Không thể cài iptables transparent proxy: {}", err);
     }
     ok
 }
@@ -440,31 +445,39 @@ $IPT -C INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || \
 async fn clear_redroid_transparent_proxy() {
     let script = format!(
         r#"
-command -v iptables >/dev/null 2>&1 || exit 0
-while iptables -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
-iptables -t nat -F UG_XRAY 2>/dev/null || true
-iptables -t nat -X UG_XRAY 2>/dev/null || true
-iptables -D INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || true
+export PATH="/usr/sbin:/sbin:/usr/bin:/bin:$PATH"
+IPT=$(command -v iptables || command -v iptables-nft || command -v iptables-legacy || true)
+[ -z "$IPT" ] && exit 0
+while $IPT -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
+$IPT -t nat -F UG_XRAY 2>/dev/null || true
+$IPT -t nat -X UG_XRAY 2>/dev/null || true
+$IPT -D INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || true
 "#,
         port = XRAY_TPROXY_PORT
     );
     let _ = run_privileged_sh(&script).await;
 }
 
-async fn run_privileged_sh(script: &str) -> bool {
+async fn run_privileged_sh(script: &str) -> (bool, String) {
     let is_root = matches!(
         Command::new("id").arg("-u").output().await,
         Ok(o) if String::from_utf8_lossy(&o.stdout).trim() == "0"
     );
-    let status = if is_root {
-        Command::new("sh").args(["-c", script]).status().await
+    let res = if is_root {
+        Command::new("sh").args(["-c", script]).output().await
     } else {
         Command::new("sudo")
             .args(["-n", "sh", "-c", script])
-            .status()
+            .output()
             .await
     };
-    matches!(status, Ok(s) if s.success())
+    match res {
+        Ok(out) => (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ),
+        Err(e) => (false, e.to_string()),
+    }
 }
 
 async fn ensure_xray_binary() -> Result<String> {
