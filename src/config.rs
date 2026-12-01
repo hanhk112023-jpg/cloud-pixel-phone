@@ -111,13 +111,13 @@ impl QualityPreset {
         }
     }
 
-    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec (tăng bitrate chống nhòe chữ/game)
+    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec (sắc nét 720p mà không gây nghẽn TCP trên tuyến VN-US)
     pub fn video_bit_rate(&self) -> u32 {
         match self {
-            Self::VnTurbo => 3_200_000,  // 3.2 Mbps sắc nét
-            Self::Balanced => 4_800_000, // 4.8 Mbps HD rõ nét
-            Self::Ultra => 7_500_000,    // 7.5 Mbps siêu nét
-            Self::Saver => 1_400_000,    // 1.4 Mbps tiết kiệm
+            Self::VnTurbo => 2_200_000,  // 2.2 Mbps sắc nét 720p & không tụt ping
+            Self::Balanced => 3_800_000, // 3.8 Mbps HD rõ nét
+            Self::Ultra => 6_500_000,    // 6.5 Mbps siêu nét
+            Self::Saver => 1_100_000,    // 1.1 Mbps tiết kiệm 4G
         }
     }
 

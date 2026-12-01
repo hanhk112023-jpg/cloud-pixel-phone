@@ -119,16 +119,29 @@ impl XrayManager {
             sleep(Duration::from_millis(100)).await;
         }
 
-        // Gắn ngược cổng HTTP Proxy vào Android qua `adb reverse` (hoạt động tức thì không cần reboot!)
+        // Ưu tiên dùng cổng gateway trực tiếp 10.0.2.2:10809 của Android Emulator (nhanh, ổn định, không bị adbd timeout!)
+        // Chỉ fallback sang `adb reverse 127.0.0.1:10809` trên máy vật lý / Redroid không có 10.0.2.2
         if adb.is_device_ready().await {
-            let port_spec = format!("tcp:{}", XRAY_HTTP_PORT);
-            let _ = adb.run(&["reverse", &port_spec, &port_spec], 5).await;
-            let proxy_addr = format!("127.0.0.1:{}", XRAY_HTTP_PORT);
+            let emu_probe = format!("toybox nc -w 2 10.0.2.2 {} </dev/null", XRAY_HTTP_PORT);
+            let proxy_addr = if matches!(adb.run(&["shell", &emu_probe], 4).await, Ok((true, _, _))) {
+                format!("10.0.2.2:{}", XRAY_HTTP_PORT)
+            } else {
+                let port_spec = format!("tcp:{}", XRAY_HTTP_PORT);
+                let _ = adb.run(&["reverse", &port_spec, &port_spec], 5).await;
+                format!("127.0.0.1:{}", XRAY_HTTP_PORT)
+            };
+
             if let Ok((true, _, _)) = adb
-                .run(&["shell", "settings", "put", "global", "http_proxy", &proxy_addr], 5)
+                .run(
+                    &["shell", "settings", "put", "global", "http_proxy", &proxy_addr],
+                    5,
+                )
                 .await
             {
-                info!("Đã gắn VMess HTTP Proxy ({}) vào Android thành công!", proxy_addr);
+                info!(
+                    "Đã gắn VMess HTTP Proxy ({}) vào Android thành công!",
+                    proxy_addr
+                );
             } else {
                 warn!("Không đặt được global http_proxy qua ADB");
             }

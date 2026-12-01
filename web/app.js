@@ -246,7 +246,9 @@
     if (tag === S2C_PONG && arrayBuffer.byteLength >= 17) {
       const sentTs = Number(view.getBigUint64(1, false));
       const rtt = Math.max(1, Math.round(performance.now() - sentTs));
-      recordPing(rtt);
+      if (rtt < 5000) {
+        recordPing(rtt);
+      }
       return;
     }
 
