@@ -1,0 +1,67 @@
+name: Build Debian Rust Engine Binary
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'web/**'
+      - '.github/workflows/build-rust-engine.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-engine:
+    name: 🦀 Biên dịch sẵn Binary Rust cho Debian 12 (Khởi động siêu tốc)
+    runs-on: ubuntu-latest
+    container:
+      image: rust:1-bookworm
+
+    steps:
+      - name: 📥 Tải mã nguồn
+        uses: actions/checkout@v4
+
+      - name: 💾 Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: 🧪 Chạy Unit Test & Biên dịch Release
+        run: |
+          cargo test
+          cargo build --release
+          cp target/release/cloud-pixel-phone cloud-pixel-phone-linux-amd64
+          ls -lh cloud-pixel-phone-linux-amd64
+
+      - name: 🚀 Phát hành Binary lên GitHub Release (engine-latest)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REL_JSON=$(curl -s -H "Authorization: token ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/engine-latest")
+          REL_ID=$(echo "$REL_JSON" | grep -m1 '"id":' | grep -oE '[0-9]+' || true)
+          if [ -z "$REL_ID" ]; then
+            REL_JSON=$(curl -s -X POST \
+              -H "Authorization: token ${GITHUB_TOKEN}" \
+              -H "Accept: application/vnd.github.v3+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases" \
+              -d '{"tag_name":"engine-latest","name":"UGPixel Rust Engine (Debian 12 Prebuilt)","body":"Binary Rust biên dịch sẵn cho Debian 12 giúp khởi chạy Cloud Phone trong dưới 1 phút không cần build lại.","prerelease":true}')
+            REL_ID=$(echo "$REL_JSON" | grep -m1 '"id":' | grep -oE '[0-9]+' || true)
+          fi
+
+          OLD_ASSET=$(curl -s -H "Authorization: token ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/${REL_ID}/assets" | \
+            grep -B2 '"name": "cloud-pixel-phone-linux-amd64"' | grep '"id":' | head -1 | grep -oE '[0-9]+' || true)
+          if [ -n "$OLD_ASSET" ]; then
+            curl -s -X DELETE -H "Authorization: token ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${OLD_ASSET}" >/dev/null || true
+          fi
+
+          curl -sf -X POST \
+            -H "Authorization: token ${GITHUB_TOKEN}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @cloud-pixel-phone-linux-amd64 \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${REL_ID}/assets?name=cloud-pixel-phone-linux-amd64" >/dev/null
+          echo "✅ Đã phát hành prebuilt binary cloud-pixel-phone-linux-amd64!"

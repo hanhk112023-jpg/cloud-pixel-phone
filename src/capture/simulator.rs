@@ -122,7 +122,7 @@ pub async fn run_virtual_demo_until_adb(
     state.stats.write().current_app = sim.active_app.label().to_string();
 
     let mut frame_tick = interval(Duration::from_millis(33)); // ~30-60 FPS mượt, tốn ít CPU
-    let mut adb_probe = interval(Duration::from_secs(5));
+    let mut adb_probe = interval(Duration::from_secs(1));
     let mut seq: u32 = 0;
     let mut fps_frames = 0u32;
     let mut bytes_window = 0usize;

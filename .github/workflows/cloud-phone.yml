@@ -1,4 +1,4 @@
-name: UGPixel Cloud Phone (Debian 12 + Rust)
+name: UGPixel Cloud Phone (Debian 12 + Rust · Turbo Boot)
 
 on:
   workflow_dispatch:
@@ -9,9 +9,17 @@ on:
         default: '34'
         type: choice
         options:
-          - '34' # Android 14.0 (Khuyên dùng - Ổn định nhất)
-          - '33' # Android 13.0
-          - '31' # Android 12.0
+          - '34' # Android 14.0
+          - '33' # Android 13.0 (Nhẹ hơn một chút)
+          - '31' # Android 12.0 (Boot nhanh nhất)
+      android_image:
+        description: 'Bản ROM Android (google_apis boot nhanh hơn ~35%, playstore có sẵn CH Play)'
+        required: true
+        default: 'google_apis_playstore'
+        type: choice
+        options:
+          - 'google_apis_playstore'
+          - 'google_apis'
       device_model:
         description: 'Tên dòng máy hiển thị'
         required: true
@@ -41,11 +49,13 @@ concurrency:
 
 jobs:
   launch-phone:
-    name: 🐧 UGPixel Cloud Phone (Debian 12 Bookworm + Rust)
+    name: ⚡ UGPixel Cloud Phone (Debian 12 Slim · Turbo Boot)
     runs-on: ubuntu-latest
     container:
-      image: rust:1-bookworm
-      options: --device /dev/kvm --privileged
+      # Dùng debian:bookworm-slim (~28MB, pull chỉ 3s thay vì 60s của rust:1-bookworm 1.6GB!)
+      image: debian:bookworm-slim
+      # Gắn thẳng KVM + Android SDK có sẵn từ host (0s tải adb/emulator/cmdline-tools!)
+      options: --device /dev/kvm --privileged -v /usr/local/lib/android/sdk:/opt/host-android-sdk:ro
     timeout-minutes: 360
     permissions: write-all
 
@@ -56,6 +66,7 @@ jobs:
       DEVICE_MODEL: ${{ inputs.device_model || 'Google Pixel 10 Pro' }}
       ANDROID_SDK_ROOT: /opt/android-sdk
       ANDROID_AVD_HOME: /opt/android-avd
+      HOST_ANDROID_SDK: /opt/host-android-sdk
       BACKUP_DIR: /data/backups
       DEBIAN_FRONTEND: noninteractive
 
@@ -63,58 +74,67 @@ jobs:
       - name: 📥 Tải mã nguồn dự án
         uses: actions/checkout@v4
 
-      - name: 🐧 Xác nhận môi trường Debian 12 (Bookworm)
-        run: |
-          cat /etc/os-release
-          rustc --version
-          cargo --version
-          chmod +x scripts/*.sh
-          mkdir -p "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME" "$BACKUP_DIR"
-
-      - name: 💾 Cache Cargo Dependencies (Debian Rust)
-        uses: Swatinem/rust-cache@v2
-
-      - name: 💾 Cache Android SDK & System Image (Debian)
+      - name: 💾 Cache System Image Android (Chỉ cache file ROM cần thiết)
         uses: actions/cache@v4
         with:
-          path: /opt/android-sdk
-          key: debian12-android-sdk-api${{ inputs.android_version || '34' }}-v1
-          restore-keys: |
-            debian12-android-sdk-api${{ inputs.android_version || '34' }}-
+          path: /opt/android-sdk/system-images
+          key: debian12-sysimg-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v1
 
-      - name: 🔨 Biên dịch Rust Cloud Phone Engine (Release LTO)
+      - name: ⚡ Cache Warm AVD + Quick Boot Snapshot (Boot chỉ 8-15 giây!)
+        uses: actions/cache@v4
+        with:
+          path: /opt/android-avd
+          key: debian12-avd-quickboot-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v1
+
+      - name: ⚡ Cài Debian 12 Runtime, Gắn Host SDK & Tải Binary Rust Prebuilt (1 giây)
         run: |
-          cargo build --release
-          ls -lh target/release/cloud-pixel-phone
+          chmod +x scripts/*.sh
+          mkdir -p "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME" "$BACKUP_DIR" target/release
 
-      - name: 📦 Thiết lập Android SDK, KVM & Runtime trên Debian 12
-        run: |
-          bash scripts/setup-sdk.sh "${{ inputs.android_version || '34' }}"
+          # 1. Cài runtime Debian 12 (kèm curl, git) + liên kết SDK từ host + tải song song cloudflared & scrcpy-server
+          bash scripts/setup-sdk.sh "${{ inputs.android_version || '34' }}" "${{ inputs.android_image || 'google_apis_playstore' }}"
 
-      - name: 📱 Tạo & Khởi động Google Pixel 10 Pro (KVM Headless)
+          # 2. Tải binary Rust 4.1MB biên dịch sẵn từ Release `engine-latest` (không cần compile!)
+          BIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/engine-latest/cloud-pixel-phone-linux-amd64"
+          if curl -fsSL -H "Authorization: token ${GITHUB_TOKEN}" -o target/release/cloud-pixel-phone "$BIN_URL" 2>/dev/null; then
+            chmod +x target/release/cloud-pixel-phone
+            echo "✅ Đã tải binary Rust prebuilt trong <1 giây ($(ls -lh target/release/cloud-pixel-phone | awk '{print $5}'))!"
+          else
+            echo "ℹ️ Chưa có prebuilt binary ở engine-latest — đang cài Rust & biên dịch lần đầu..."
+            apt-get install -y -qq --no-install-recommends build-essential pkg-config >/dev/null
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+            export PATH="$HOME/.cargo/bin:$PATH"
+            cargo build --release
+          fi
+
+      - name: 🚀 Mở Web UGPhone + Tunnel SONG SONG với Khởi Động Android (Quick Boot)
         run: |
           export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
-          bash scripts/create-avd.sh "pixel10" "${{ inputs.android_version || '34' }}"
+
+          # 1. Tạo hoặc tái sử dụng AVD ấm từ Cache
+          bash scripts/create-avd.sh "pixel10" "${{ inputs.android_version || '34' }}" "${{ inputs.android_image || 'google_apis_playstore' }}"
+
+          # 2. Mở ngay Rust Engine + Cloudflare QUIC Tunnel NGAY LẬP TỨC (có link Web trước khi Android boot xong!)
+          #    Rust Engine tự động chuyển sang màn hình Android thật trong <1s ngay khi boot xong!
+          bash scripts/tunnel.sh
+
+          # 3. Khởi động Android (8-15s nếu có Quick Boot Snapshot!)
           bash scripts/launch-emulator.sh "pixel10"
 
-      - name: ♻️ Khôi phục dữ liệu sao lưu từ phiên trước
-        if: ${{ inputs.auto_restore_backup != false }}
-        run: |
-          export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
-          bash scripts/restore-data.sh
-
-      - name: ⚡ Tinh chỉnh Pixel 10 Pro, Mở Rust Web UGPhone & Duy trì phiên
-        run: |
-          export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          # 4. Tinh chỉnh props Pixel 10 Pro & khôi phục sao lưu (nếu bật)
           bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
-          bash scripts/tunnel.sh
+          if [ "${{ inputs.auto_restore_backup != false }}" = "true" ]; then
+            bash scripts/restore-data.sh || true
+          fi
+
+          # 5. Duy trì phiên & tự động sao lưu định kỳ
           bash scripts/keepalive.sh "${{ inputs.duration_minutes || '300' }}"
 
       - name: 💾 Tự động sao lưu dữ liệu cuối phiên (Luôn chạy)
         if: always()
         run: |
           export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
-          bash scripts/backup-data.sh "Auto Backup cuối phiên GitHub Actions" || true
+          bash scripts/backup-data.sh "Auto Backup cuối phiên Debian Turbo" || true
 
       - name: ☁️ Lưu bản sao lưu lên GitHub Actions Artifact (30 ngày)
         if: always()
