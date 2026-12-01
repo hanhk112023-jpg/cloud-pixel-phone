@@ -64,6 +64,7 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       DEVICE_MODEL: ${{ inputs.device_model || 'Google Pixel 10 Pro' }}
+      ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
       ANDROID_AVD_HOME: /opt/android-avd
       HOST_ANDROID_SDK: /opt/host-android-sdk

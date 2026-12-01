@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Turbo Launch Headless Android Emulator (Quick Boot Snapshot 8-15s + Cold Fallback)
+# Turbo Launch Headless Android Emulator (Quick Boot Snapshot 8-15s + Fast Fail)
 # ==============================================================================
 set -euo pipefail
 
@@ -9,7 +9,10 @@ ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
 AVD_HOME="${ANDROID_AVD_HOME:-/opt/android-avd}"
 SNAPSHOT_NAME="quickboot_ready"
 
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
+export ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT"
 export ANDROID_AVD_HOME="$AVD_HOME"
+export QT_QPA_PLATFORM=offscreen
 export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
 
 AVD_PATH="$AVD_HOME/$AVD_NAME.avd"
@@ -17,18 +20,30 @@ CPU_CORES=$(nproc 2>/dev/null || echo 4)
 [ "$CPU_CORES" -gt 4 ] && CPU_CORES=4
 
 rm -f "$AVD_PATH/"*.lock 2>/dev/null || true
+adb start-server >/dev/null 2>&1 || true
 
 wait_for_boot() {
     local max_secs="$1"
     local t0
     t0=$(date +%s)
-    for _ in $(seq 1 "$max_secs"); do
+    for sec in $(seq 1 "$max_secs"); do
+        # Phát hiện ngay trong 1 giây nếu tiến trình emulator bị crash (KHÔNG BAO GIỜ TREO!)
+        if ! kill -0 "$EMU_PID" 2>/dev/null; then
+            echo "::error::Tiến trình Android Emulator (PID $EMU_PID) đã thoát sớm sau ${sec}s! Chi tiết /tmp/emulator.log:"
+            cat /tmp/emulator.log || true
+            return 2
+        fi
+
         local booted
         booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
         if [ "$booted" = "1" ]; then
             local elapsed=$(( $(date +%s) - t0 ))
             echo "🎉 Android sẵn sàng chỉ sau ${elapsed} giây!"
             return 0
+        fi
+
+        if [ $((sec % 15)) -eq 0 ]; then
+            echo "⏳ Đang boot Android... (${sec}s) | $(tail -n 1 /tmp/emulator.log 2>/dev/null || true)"
         fi
         sleep 1
     done
@@ -37,7 +52,8 @@ wait_for_boot() {
 
 start_emulator() {
     local extra_args=("$@")
-    nohup emulator -avd "$AVD_NAME" \
+    rm -f /tmp/emulator.log
+    nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd "$AVD_NAME" \
         -no-window \
         -no-audio \
         -no-boot-anim \
@@ -52,7 +68,7 @@ start_emulator() {
         "${extra_args[@]}" \
         > /tmp/emulator.log 2>&1 &
     EMU_PID=$!
-    echo "Emulator PID: $EMU_PID (cores=$CPU_CORES)"
+    echo "Emulator PID: $EMU_PID (cores=$CPU_CORES, ANDROID_HOME=$ANDROID_HOME)"
 }
 
 BOOTED_FROM_SNAPSHOT=0
@@ -62,10 +78,10 @@ if [ -f "$AVD_PATH/snapshots/$SNAPSHOT_NAME/snapshot.pb" ]; then
     echo "⚡ Khởi động SIÊU TỐC từ Quick Boot Snapshot ($SNAPSHOT_NAME)..."
     echo "============================================================"
     start_emulator -snapshot "$SNAPSHOT_NAME" -no-snapshot-save
-    if wait_for_boot 40; then
+    if wait_for_boot 45; then
         BOOTED_FROM_SNAPSHOT=1
     else
-        echo "⚠️ Quick Boot Snapshot không phản hồi sau 40s — chuyển sang Cold Boot sạch..."
+        echo "⚠️ Quick Boot Snapshot thất bại — chuyển sang Cold Boot sạch..."
         kill "$EMU_PID" 2>/dev/null || true
         sleep 2
         rm -f "$AVD_PATH/"*.lock 2>/dev/null || true
@@ -74,12 +90,12 @@ fi
 
 if [ "$BOOTED_FROM_SNAPSHOT" -eq 0 ]; then
     echo "============================================================"
-    echo "🚀 Khởi động Android Emulator (Cold Boot lần đầu với ${CPU_CORES} vCPU KVM)..."
+    echo "🚀 Khởi động Android Emulator (Cold Boot với ${CPU_CORES} vCPU KVM)..."
     echo "============================================================"
     start_emulator -no-snapshot-load
     if ! wait_for_boot 240; then
-        echo "::error::Android không thể boot hoàn tất sau 4 phút. Log:"
-        tail -40 /tmp/emulator.log || true
+        echo "::error::Android không thể boot hoàn tất. Toàn bộ /tmp/emulator.log:"
+        cat /tmp/emulator.log || true
         exit 1
     fi
 

@@ -39,13 +39,25 @@ $SUDO apt-get install -y -qq --no-install-recommends \
     libgl1 \
     libegl1 \
     libvulkan1 \
+    libdbus-1-3 \
+    libfontconfig1 \
+    libfreetype6 \
+    libglib2.0-0 \
+    libbsd0 \
+    libdrm2 \
+    libgbm1 \
+    libsm6 \
+    libice6 \
+    libuuid1 \
     libx11-6 \
+    libx11-xcb1 \
     libxcomposite1 \
     libxcursor1 \
     libxdamage1 \
     libxext6 \
     libxfixes3 \
     libxi6 \
+    libxkbfile1 \
     libxrandr2 \
     libxrender1 \
     libxtst6 \
