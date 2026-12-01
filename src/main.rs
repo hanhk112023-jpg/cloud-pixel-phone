@@ -1,5 +1,6 @@
 mod adb;
 mod api;
+mod backup;
 mod capture;
 mod config;
 mod protocol;

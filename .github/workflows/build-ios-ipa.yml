@@ -1,0 +1,119 @@
+name: Build iOS Cloud Phone IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: 🍎 Biên dịch UGPixelCloud.ipa (ARM64 iOS 15+)
+    runs-on: macos-latest
+
+    steps:
+      - name: 📥 Tải mã nguồn
+        uses: actions/checkout@v4
+
+      - name: 🛠️ Cài đặt XcodeGen
+        run: brew install xcodegen
+
+      - name: 🎨 Tạo AppIcon PNG 1024x1024
+        run: |
+          python3 - << 'PY'
+          import os, struct, zlib
+          os.makedirs("ios/UGPixelCloud/Assets.xcassets/AppIcon.appiconset", exist_ok=True)
+          w, h = 1024, 1024
+          rows = []
+          for y in range(h):
+              row = bytearray([0])
+              yf = y / h
+              for x in range(w):
+                  xf = x / w
+                  # Dark graphite background with sleek cyan phone emblem
+                  r = int(12 + 10 * (1 - yf))
+                  g = int(18 + 22 * (1 - yf))
+                  b = int(30 + 34 * (1 - yf))
+                  # Rounded phone silhouette in center
+                  if 0.30 <= xf <= 0.70 and 0.16 <= yf <= 0.84:
+                      r, g, b = 14, 165, 233
+                      if 0.34 <= xf <= 0.66 and 0.21 <= yf <= 0.77:
+                          r, g, b = 11, 18, 32
+                      if 0.42 <= xf <= 0.58 and 0.43 <= yf <= 0.57:
+                          r, g, b = 16, 185, 129
+                  row.extend((r, g, b))
+              rows.append(bytes(row))
+          raw = b"".join(rows)
+          def chunk(tag, data):
+              return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+          ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+          with open("ios/UGPixelCloud/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png", "wb") as f:
+              f.write(png)
+          PY
+
+      - name: 📐 Sinh Xcode Project & Biên dịch ARM64 .app
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild \
+            -project UGPixelCloud.xcodeproj \
+            -scheme UGPixelCloud \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: 📦 Đóng gói UGPixelCloud.ipa (TrollStore / AltStore / Sideloadly / ESign)
+        working-directory: ios
+        run: |
+          rm -rf Payload UGPixelCloud.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/UGPixelCloud.app Payload/
+          zip -qry UGPixelCloud.ipa Payload
+          ls -lh UGPixelCloud.ipa
+
+      - name: ☁️ Tải lên Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UGPixelCloud-iOS-IPA
+          path: ios/UGPixelCloud.ipa
+          retention-days: 90
+
+      - name: 🚀 Phát hành file UGPixelCloud.ipa lên GitHub Releases (ios-ipa-latest)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REL_JSON=$(curl -s -H "Authorization: token ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/ios-ipa-latest")
+          REL_ID=$(echo "$REL_JSON" | grep -m1 '"id":' | grep -oE '[0-9]+' || true)
+          if [ -z "$REL_ID" ]; then
+            REL_JSON=$(curl -s -X POST \
+              -H "Authorization: token ${GITHUB_TOKEN}" \
+              -H "Accept: application/vnd.github.v3+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases" \
+              -d '{"tag_name":"ios-ipa-latest","name":"UGPixel Cloud iOS (.ipa)","body":"Ứng dụng iOS UGPixel Cloud Phone (ARM64, cài qua TrollStore / AltStore / Sideloadly / ESign). Tự động nhận link Cloud Phone mới nhất từ nhánh live.","prerelease":false}')
+            REL_ID=$(echo "$REL_JSON" | grep -m1 '"id":' | grep -oE '[0-9]+' || true)
+          fi
+          OLD_ASSET=$(curl -s -H "Authorization: token ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/${REL_ID}/assets" | \
+            grep -B2 '"name": "UGPixelCloud.ipa"' | grep '"id":' | head -1 | grep -oE '[0-9]+' || true)
+          if [ -n "$OLD_ASSET" ]; then
+            curl -s -X DELETE -H "Authorization: token ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${OLD_ASSET}" >/dev/null || true
+          fi
+          curl -sf -X POST \
+            -H "Authorization: token ${GITHUB_TOKEN}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @ios/UGPixelCloud.ipa \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${REL_ID}/assets?name=UGPixelCloud.ipa" >/dev/null
+          echo "✅ Đã phát hành https://github.com/${GITHUB_REPOSITORY}/releases/download/ios-ipa-latest/UGPixelCloud.ipa"

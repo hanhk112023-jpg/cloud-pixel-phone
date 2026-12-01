@@ -1,8 +1,8 @@
 use axum::{
-    extract::{DefaultBodyLimit, Multipart, Query, State, WebSocketUpgrade},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State, WebSocketUpgrade},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use tower_http::cors::{Any, CorsLayer};
 use tracing::info;
 
 use crate::adb::{map_key_name, AdbClient};
+use crate::backup;
 use crate::config::QualityPreset;
 use crate::protocol::{
     now_ms, ACTION_COLLAPSE, ACTION_NOTIFICATIONS, ACTION_QUICK_SETTINGS, TOUCH_ACTION_DOWN,
@@ -58,6 +59,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/upload",
             post(api_upload_apk).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        // Hệ thống Sao lưu & Khôi phục dữ liệu Cloud Phone
+        .route("/api/backups", get(api_backups_list))
+        .route("/api/backups/create", post(api_backups_create))
+        .route("/api/backups/restore", post(api_backups_restore))
+        .route("/api/backups/download/:name", get(api_backups_download))
+        .route("/api/backups/:name", delete(api_backups_delete))
+        .route(
+            "/api/backups/upload",
+            post(api_backups_upload).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)),
         )
         .layer(CompressionLayer::new())
         .layer(cors)
@@ -596,3 +607,194 @@ async fn api_upload_apk(
         Json(serde_json::json!({"success": false, "error": "Không tìm thấy file .apk trong request"})),
     )
 }
+
+// =============================================================================
+// BACKUP & RESTORE CLOUD PHONE DATA API
+// =============================================================================
+
+async fn api_backups_list(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    match backup::list_backups(&state.config.backup_dir).await {
+        Ok(items) => Json(serde_json::json!({
+            "success": true,
+            "backup_dir": state.config.backup_dir.to_string_lossy(),
+            "backups": items
+        })),
+        Err(e) => Json(serde_json::json!({
+            "success": false,
+            "error": e.to_string(),
+            "backups": []
+        })),
+    }
+}
+
+#[derive(Deserialize)]
+struct CreateBackupReq {
+    note: Option<String>,
+}
+
+async fn api_backups_create(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateBackupReq>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let adb = AdbClient::new(state.config.adb_bin.clone(), state.config.adb_serial.clone());
+    let (model, android_ver) = {
+        let st = state.stats.read();
+        (st.model.clone(), st.android_version.clone())
+    };
+    let note = req.note.unwrap_or_default();
+
+    match backup::create_backup(
+        &state.config.backup_dir,
+        &adb,
+        &model,
+        &android_ver,
+        &note,
+    )
+    .await
+    {
+        Ok(meta) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "success": true,
+                "message": format!("Đã sao lưu {} ({} KB)", meta.filename, meta.size_bytes / 1024),
+                "backup": meta
+            })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "success": false,
+                "error": e.to_string()
+            })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct RestoreBackupReq {
+    filename: String,
+}
+
+async fn api_backups_restore(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RestoreBackupReq>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let adb = AdbClient::new(state.config.adb_bin.clone(), state.config.adb_serial.clone());
+    match backup::restore_backup(&state.config.backup_dir, &adb, &req.filename).await {
+        Ok(msg) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "success": true,
+                "message": msg
+            })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "success": false,
+                "error": e.to_string()
+            })),
+        ),
+    }
+}
+
+async fn api_backups_download(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Response {
+    let Ok(safe) = backup::sanitize_backup_name(&name) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"success": false, "error": "Tên file không hợp lệ"})),
+        )
+            .into_response();
+    };
+    let file_path = state.config.backup_dir.join(&safe);
+    match tokio::fs::read(&file_path).await {
+        Ok(bytes) => {
+            let disp = format!("attachment; filename=\"{}\"", safe);
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "application/gzip".to_string()),
+                    (header::CONTENT_DISPOSITION, disp),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"success": false, "error": "Không tìm thấy bản sao lưu"})),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_backups_delete(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match backup::delete_backup(&state.config.backup_dir, &name).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({"success": true, "message": format!("Đã xóa {}", name)})),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"success": false, "error": e.to_string()})),
+        ),
+    }
+}
+
+async fn api_backups_upload(
+    State(state): State<Arc<AppState>>,
+    mut multipart: Multipart,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if let Err(e) = backup::ensure_backup_dir(&state.config.backup_dir).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"success": false, "error": e.to_string()})),
+        );
+    }
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let orig = field
+            .file_name()
+            .unwrap_or("uploaded_backup.tar.gz")
+            .to_string();
+        if let Ok(bytes) = field.bytes().await {
+            let safe_name = format!(
+                "uploaded_{}_{}",
+                now_ms(),
+                orig.replace(['/', '\\', ' '], "_")
+            );
+            let final_name = if safe_name.ends_with(".tar.gz") || safe_name.ends_with(".tgz") {
+                safe_name
+            } else {
+                format!("{}.tar.gz", safe_name)
+            };
+            let dest = state.config.backup_dir.join(&final_name);
+            if let Err(e) = tokio::fs::write(&dest, &bytes).await {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"success": false, "error": e.to_string()})),
+                );
+            }
+            return (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": true,
+                    "filename": final_name,
+                    "message": format!("Đã tải lên bản sao lưu {} ({} KB)", final_name, bytes.len() / 1024)
+                })),
+            );
+        }
+    }
+
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({"success": false, "error": "Không tìm thấy file sao lưu .tar.gz"})),
+    )
+}
+

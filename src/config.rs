@@ -55,8 +55,12 @@ pub struct ServerConfig {
     pub device_label: String,
 
     /// Nhãn node máy chủ hiển thị cho người dùng VN
-    #[arg(long, env = "SERVER_NODE", default_value = "VN-Edge · Cloudflare QUIC")]
+    #[arg(long, env = "SERVER_NODE", default_value = "Debian 12 · VN-Edge QUIC")]
     pub server_node: String,
+
+    /// Thư mục lưu trữ các bản sao lưu dữ liệu Cloud Phone (.tar.gz)
+    #[arg(long, env = "BACKUP_DIR", default_value = "backups")]
+    pub backup_dir: PathBuf,
 }
 
 /// Các cấu hình chất lượng tối ưu riêng cho mạng Việt Nam (Viettel / VNPT / FPT)

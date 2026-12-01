@@ -978,6 +978,145 @@
   });
 
   // =========================================================================
+  // CLOUD PHONE BACKUP & RESTORE MANAGER
+  // =========================================================================
+  const backupListEl = document.getElementById('backupList');
+  const backupNoteInput = document.getElementById('backupNoteInput');
+  const backupUploadInput = document.getElementById('backupUploadInput');
+
+  function openBackupManager() {
+    openModal('backupModal');
+    loadBackups();
+  }
+
+  document.getElementById('btnOpenBackup').addEventListener('click', openBackupManager);
+  document.getElementById('qOpenBackup').addEventListener('click', openBackupManager);
+  document.getElementById('btnRefreshBackups').addEventListener('click', loadBackups);
+
+  async function loadBackups() {
+    backupListEl.innerHTML = '<div class="backup-empty">Đang tải danh sách sao lưu...</div>';
+    try {
+      const resp = await fetch('/api/backups');
+      const data = await resp.json();
+      const list = data.backups || [];
+      if (!list.length) {
+        backupListEl.innerHTML = '<div class="backup-empty">Chưa có bản sao lưu nào. Bấm "Sao Lưu Ngay" để lưu dữ liệu máy!</div>';
+        return;
+      }
+      backupListEl.innerHTML = '';
+      list.forEach((b) => {
+        const sizeStr = b.size_bytes >= 1048576
+          ? `${(b.size_bytes / 1048576).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(b.size_bytes / 1024))} KB`;
+        const dateStr = b.created_at_unix
+          ? new Date(b.created_at_unix * 1000).toLocaleString('vi-VN')
+          : '--';
+        const row = document.createElement('div');
+        row.className = 'backup-item';
+        row.innerHTML = `
+          <div class="backup-info">
+            <div class="backup-name">${escapeHtml(b.note || b.filename)}</div>
+            <div class="backup-meta mono">${sizeStr} · ${b.apk_count} APK · ${dateStr}</div>
+          </div>
+          <div class="backup-actions">
+            <button class="b-restore" data-restore="${escapeHtml(b.filename)}">Khôi phục</button>
+            <a href="/api/backups/download/${encodeURIComponent(b.filename)}" download>Tải về</a>
+            <button class="b-del" data-del="${escapeHtml(b.filename)}">Xóa</button>
+          </div>
+        `;
+        backupListEl.appendChild(row);
+      });
+
+      backupListEl.querySelectorAll('[data-restore]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const fname = btn.getAttribute('data-restore');
+          btn.disabled = true;
+          btn.textContent = 'Đang khôi phục...';
+          showToast(`Đang khôi phục ${fname}...`);
+          try {
+            const resp = await fetch('/api/backups/restore', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ filename: fname })
+            });
+            const data = await resp.json();
+            showToast(data.success ? data.message : `Lỗi: ${data.error}`);
+          } catch (err) {
+            showToast(`Lỗi kết nối: ${err.message}`);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = 'Khôi phục';
+          }
+        });
+      });
+
+      backupListEl.querySelectorAll('[data-del]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const fname = btn.getAttribute('data-del');
+          await fetch(`/api/backups/${encodeURIComponent(fname)}`, { method: 'DELETE' });
+          showToast(`Đã xóa ${fname}`);
+          loadBackups();
+        });
+      });
+    } catch (err) {
+      backupListEl.innerHTML = `<div class="backup-empty">Lỗi tải danh sách: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  document.getElementById('btnCreateBackup').addEventListener('click', async () => {
+    const btn = document.getElementById('btnCreateBackup');
+    btn.disabled = true;
+    btn.textContent = 'Đang sao lưu...';
+    showToast('Đang nén APK & dữ liệu /sdcard...');
+    try {
+      const resp = await fetch('/api/backups/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: backupNoteInput.value.trim() })
+      });
+      const data = await resp.json();
+      if (data.success) {
+        backupNoteInput.value = '';
+        showToast(data.message);
+        loadBackups();
+      } else {
+        showToast(`Lỗi sao lưu: ${data.error}`);
+      }
+    } catch (err) {
+      showToast(`Lỗi kết nối: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Sao Lưu Ngay';
+    }
+  });
+
+  document.getElementById('btnUploadBackup').addEventListener('click', () => backupUploadInput.click());
+  backupUploadInput.addEventListener('change', async () => {
+    const file = backupUploadInput.files[0];
+    backupUploadInput.value = '';
+    if (!file) return;
+    showToast(`Đang tải lên ${file.name}...`);
+    const fd = new FormData();
+    fd.append('backup', file);
+    try {
+      const resp = await fetch('/api/backups/upload', { method: 'POST', body: fd });
+      const data = await resp.json();
+      showToast(data.success ? data.message : `Lỗi: ${data.error}`);
+      loadBackups();
+    } catch (err) {
+      showToast(`Lỗi tải lên: ${err.message}`);
+    }
+  });
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // =========================================================================
   // MAGNETIC FLOATING BUBBLE (FULLSCREEN / MOBILE)
   // =========================================================================
   const bubble = document.getElementById('ugBubble');

@@ -1,4 +1,10 @@
 /target
+/backups
+/android-data
+ios/build/
+ios/Payload/
+ios/*.xcodeproj/
+ios/*.ipa
 **/*.rs.bk
 *.apk
 *.log

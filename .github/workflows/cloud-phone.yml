@@ -1,4 +1,4 @@
-name: UGPixel Cloud Phone (Rust Engine)
+name: UGPixel Cloud Phone (Debian 12 + Rust)
 
 on:
   workflow_dispatch:
@@ -22,9 +22,14 @@ on:
           - 'Google Pixel 9 Pro'
           - 'Google Pixel 8 Pro'
       duration_minutes:
-        description: 'Thời gian duy trì máy (Phút, tối đa 350)'
+        description: 'Thời gian duy trì máy (Phút, tối đa 340)'
         required: true
         default: '300'
+      auto_restore_backup:
+        description: 'Tự động khôi phục dữ liệu sao lưu từ phiên trước'
+        required: true
+        default: true
+        type: boolean
       auto_install_apk:
         description: 'Tự động cài đặt APK (Tùy chọn: Nhập link trực tiếp tải file .apk)'
         required: false
@@ -36,8 +41,11 @@ concurrency:
 
 jobs:
   launch-phone:
-    name: 📱 UGPixel Cloud Phone (Rust Ultra-Low-Latency)
+    name: 🐧 UGPixel Cloud Phone (Debian 12 Bookworm + Rust)
     runs-on: ubuntu-latest
+    container:
+      image: rust:1-bookworm
+      options: --device /dev/kvm --privileged
     timeout-minutes: 360
     permissions: write-all
 
@@ -46,73 +54,73 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       DEVICE_MODEL: ${{ inputs.device_model || 'Google Pixel 10 Pro' }}
+      ANDROID_SDK_ROOT: /opt/android-sdk
+      ANDROID_AVD_HOME: /opt/android-avd
+      BACKUP_DIR: /data/backups
+      DEBIAN_FRONTEND: noninteractive
 
     steps:
       - name: 📥 Tải mã nguồn dự án
         uses: actions/checkout@v4
 
-      - name: 🦀 Thiết lập Rust Toolchain & Cache biên dịch
-        uses: dtolnay/rust-toolchain@stable
+      - name: 🐧 Xác nhận môi trường Debian 12 (Bookworm)
+        run: |
+          cat /etc/os-release
+          rustc --version
+          cargo --version
+          chmod +x scripts/*.sh
+          mkdir -p "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME" "$BACKUP_DIR"
 
-      - name: 💾 Cache Cargo Dependencies
+      - name: 💾 Cache Cargo Dependencies (Debian Rust)
         uses: Swatinem/rust-cache@v2
+
+      - name: 💾 Cache Android SDK & System Image (Debian)
+        uses: actions/cache@v4
+        with:
+          path: /opt/android-sdk
+          key: debian12-android-sdk-api${{ inputs.android_version || '34' }}-v1
+          restore-keys: |
+            debian12-android-sdk-api${{ inputs.android_version || '34' }}-
 
       - name: 🔨 Biên dịch Rust Cloud Phone Engine (Release LTO)
         run: |
           cargo build --release
           ls -lh target/release/cloud-pixel-phone
 
-      - name: 🔑 Kích hoạt KVM Hardware Acceleration
+      - name: 📦 Thiết lập Android SDK, KVM & Runtime trên Debian 12
         run: |
-          if [ ! -e /dev/kvm ]; then
-            echo "::error::Runner không hỗ trợ KVM phần cứng!"
-            exit 1
-          fi
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm || true
-          ls -l /dev/kvm
+          bash scripts/setup-sdk.sh "${{ inputs.android_version || '34' }}"
 
-      - name: ☕ Thiết lập Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: 📦 Cài đặt Cloudflared, Scrcpy Server v3.1 & QEMU Runtime
+      - name: 📱 Tạo & Khởi động Google Pixel 10 Pro (KVM Headless)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            curl \
-            unzip \
-            libpulse0 \
-            libnss3 \
-            libgl1 \
-            libegl1 \
-            libvulkan1
-          sudo curl -fsSL -o /usr/local/bin/cloudflared \
-            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          sudo chmod +x /usr/local/bin/cloudflared
-          sudo mkdir -p /usr/local/share/scrcpy
-          sudo curl -fsSL -o /usr/local/share/scrcpy/scrcpy-server-v3.1 \
-            https://github.com/Genymobile/scrcpy/releases/download/v3.1/scrcpy-server-v3.1
-          chmod +x scripts/*.sh
-          echo "✅ Đã sẵn sàng Rust Engine + Scrcpy v3.1 + Cloudflared QUIC!"
+          export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
+          bash scripts/create-avd.sh "pixel10" "${{ inputs.android_version || '34' }}"
+          bash scripts/launch-emulator.sh "pixel10"
 
-      - name: 📱 Khởi chạy Cloud Android Phone & Mở Web UGPhone
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: ♻️ Khôi phục dữ liệu sao lưu từ phiên trước
+        if: ${{ inputs.auto_restore_backup != false }}
+        run: |
+          export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          bash scripts/restore-data.sh
+
+      - name: ⚡ Tinh chỉnh Pixel 10 Pro, Mở Rust Web UGPhone & Duy trì phiên
+        run: |
+          export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
+          bash scripts/tunnel.sh
+          bash scripts/keepalive.sh "${{ inputs.duration_minutes || '300' }}"
+
+      - name: 💾 Tự động sao lưu dữ liệu cuối phiên (Luôn chạy)
+        if: always()
+        run: |
+          export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          bash scripts/backup-data.sh "Auto Backup cuối phiên GitHub Actions" || true
+
+      - name: ☁️ Lưu bản sao lưu lên GitHub Actions Artifact (30 ngày)
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          api-level: ${{ inputs.android_version || '34' }}
-          target: google_apis_playstore
-          arch: x86_64
-          profile: pixel_7_pro
-          ram-size: 3072M
-          cores: 3
-          disk-size: 16G
-          emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
-          disable-animations: true
-          script: |
-            bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
-            bash scripts/tunnel.sh
-            bash scripts/keepalive.sh "${{ inputs.duration_minutes || '300' }}"
+          name: cloud-phone-backup-${{ github.run_number }}
+          path: /data/backups/*.tar.gz
+          retention-days: 30
+          if-no-files-found: ignore

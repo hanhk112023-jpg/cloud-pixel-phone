@@ -1,38 +1,31 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Triển khai UGPixel Cloud Phone (Rust) trên VPS Việt Nam / Singapore (<25ms Ping)
-# Hỗ trợ: Android Emulator, Redroid Docker, Waydroid, hoặc điện thoại Android cắm USB/ADB TCP
+# Triển khai UGPixel Cloud Phone (Rust) trên VPS Debian 12/13 Việt Nam / Singapore
+# Ping thực tế 12-28ms · Tích hợp Sao lưu dữ liệu /data/backups
 # ==============================================================================
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${PORT:-8080}"
+BACKUP_DIR="${BACKUP_DIR:-$REPO_DIR/backups}"
 SCRCPY_VERSION="3.1"
 SCRCPY_JAR="/usr/local/share/scrcpy/scrcpy-server-v${SCRCPY_VERSION}"
 
-echo "🇻🇳 Tối ưu hóa nhân mạng Linux (BBR + Low-Latency Socket) cho VPS Việt Nam..."
-sudo sysctl -w net.core.default_qdisc=fq 2>/dev/null || true
-sudo sysctl -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
-sudo sysctl -w net.ipv4.tcp_notsent_lowat=16384 2>/dev/null || true
-sudo sysctl -w net.ipv4.tcp_fastopen=3 2>/dev/null || true
+bash "$REPO_DIR/scripts/setup-debian.sh"
+mkdir -p "$BACKUP_DIR"
 
-if [ ! -f "$SCRCPY_JAR" ]; then
-    echo "📦 Đang tải scrcpy-server v${SCRCPY_VERSION}..."
-    sudo mkdir -p /usr/local/share/scrcpy
-    sudo curl -fsSL -o "$SCRCPY_JAR" \
-        "https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VERSION}/scrcpy-server-v${SCRCPY_VERSION}"
-fi
-
-echo "🦀 Biên dịch Rust Engine (Release)..."
+echo "🦀 Biên dịch Rust Engine (Release) trên Debian..."
 cd "$REPO_DIR"
+export PATH="$HOME/.cargo/bin:$PATH"
 cargo build --release
 
-echo "🚀 Khởi chạy UGPixel Cloud Phone trên cổng ${PORT}..."
+echo "🚀 Khởi chạy UGPixel Cloud Phone (Debian + Rust) trên cổng ${PORT}..."
 exec env \
     HOST="0.0.0.0" \
     PORT="$PORT" \
+    BACKUP_DIR="$BACKUP_DIR" \
     SCRCPY_SERVER_PATH="$SCRCPY_JAR" \
     SCRCPY_VERSION="$SCRCPY_VERSION" \
     WEB_DIR="$REPO_DIR/web" \
-    SERVER_NODE="${SERVER_NODE:-VN Direct VPS · BBR}" \
+    SERVER_NODE="${SERVER_NODE:-Debian 12 · VN Direct BBR}" \
     "$REPO_DIR/target/release/cloud-pixel-phone"

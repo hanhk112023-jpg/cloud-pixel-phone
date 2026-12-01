@@ -1,0 +1,34 @@
+services:
+  ugpixel-cloud:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ugpixel-cloud-debian
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      BACKUP_DIR: "/data/backups"
+      SERVER_NODE: "Debian 12 · VN Direct BBR"
+      DEVICE_LABEL: "Google Pixel 10 Pro"
+    volumes:
+      - ./backups:/data/backups
+
+  # Tùy chọn: Chạy Android 14 Redroid ngay trên VPS Debian (docker compose --profile android up -d)
+  android-redroid:
+    image: redroid/redroid:14.0.0-latest
+    container_name: ugpixel-android14
+    profiles: ["android"]
+    restart: unless-stopped
+    privileged: true
+    ports:
+      - "127.0.0.1:5555:5555"
+    volumes:
+      - ./android-data:/data
+    command:
+      - androidboot.redroid_width=1080
+      - androidboot.redroid_height=2400
+      - androidboot.redroid_dpi=420
+      - androidboot.redroid_fps=60
+      - androidboot.redroid_gpu_mode=guest
