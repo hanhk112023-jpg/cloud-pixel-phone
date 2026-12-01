@@ -1,4 +1,4 @@
-name: UGPixel Cloud Phone (Debian 12 · 24/7 Auto-Relay)
+name: UGCloud Phone (Android 10 Redroid AOSP · Siêu Mượt 24/7)
 
 on:
   # Tự động chạy luân phiên 24/7 mỗi 5 tiếng (tắt tạm bằng Repo Variable AUTO_24_7=false)
@@ -6,32 +6,35 @@ on:
     - cron: '0 */5 * * *'
   workflow_dispatch:
     inputs:
-      android_version:
-        description: 'Phiên bản Android'
+      rom_engine:
+        description: 'ROM Android siêu mượt (Redroid AOSP 10 Native không QEMU = mượt gấp 4 lần Pixel!)'
         required: true
-        default: '34'
+        default: 'redroid-aosp10'
         type: choice
         options:
-          - '34' # Android 14.0
-          - '33' # Android 13.0
-          - '31' # Android 12.0 (Boot nhanh nhất)
-      android_image:
-        description: 'Bản ROM Android (google_apis boot nhanh hơn ~35%, playstore có sẵn CH Play)'
-        required: true
-        default: 'google_apis_playstore'
-        type: choice
-        options:
-          - 'google_apis_playstore'
-          - 'google_apis'
+          - 'redroid-aosp10' # Redroid Android 10 AOSP Pure (Mượt nhất, 0% QEMU, hỗ trợ ARM)
+          - 'redroid-aosp11' # Redroid Android 11 AOSP Pure
+          - 'aosp10-kvm'     # Android 10 AOSP Pure KVM (không Google Services)
+          - 'aosp11-kvm'     # Android 11 AOSP Pure KVM (hỗ trợ ARM64, không Google Services)
       device_model:
-        description: 'Tên dòng máy hiển thị'
+        description: 'Hồ sơ dòng máy (bỏ hoàn toàn Google Pixel)'
         required: true
-        default: 'Google Pixel 10 Pro'
+        default: 'Redmi K30 Pro'
         type: choice
         options:
-          - 'Google Pixel 10 Pro'
-          - 'Google Pixel 9 Pro'
-          - 'Google Pixel 8 Pro'
+          - 'Redmi K30 Pro'
+          - 'OnePlus 8 Pro'
+          - 'ROG Phone 3'
+          - 'Samsung Galaxy S20'
+      resolution:
+        description: 'Độ phân giải (540x1200 nhẹ CPU gấp đôi & siêu mượt 60FPS, 720x1600 HD nét)'
+        required: true
+        default: '540x1200'
+        type: choice
+        options:
+          - '540x1200'
+          - '720x1600'
+          - '720x1280'
       duration_minutes:
         description: 'Thời lượng mỗi phiên trước khi tự chuyển tiếp (Phút, khuyên dùng 290-320)'
         required: true
@@ -51,11 +54,11 @@ on:
         required: false
         default: ''
       sg_proxy:
-        description: 'Proxy Singapore cho Android (Tùy chọn, dạng host:port để đổi IP sang Singapore)'
+        description: 'Proxy thủ công cho Android (Tùy chọn, dạng host:port — mặc định dùng VMESS_JSON)'
         required: false
         default: ''
       runner_mode:
-        description: 'Máy chủ chạy (ubuntu-latest = GitHub Mỹ miễn phí | self-hosted = VPS Singapore Ping 25ms)'
+        description: 'Máy chủ chạy (ubuntu-latest = GitHub miễn phí | self-hosted = VPS Singapore Ping 25ms)'
         required: true
         default: 'ubuntu-latest'
         type: choice
@@ -63,19 +66,16 @@ on:
           - 'ubuntu-latest'
           - 'self-hosted'
 
-# KHÔNG hủy phiên đang chạy để đảm bảo phiên cũ kịp sao lưu xong rồi phiên 24/7 kế tiếp mới tiếp quản!
+# KHÔNG hủy phiên đang chạy để phiên cũ kịp sao lưu xong rồi phiên 24/7 kế tiếp mới tiếp quản!
 concurrency:
   group: cloud-pixel-24-7
   cancel-in-progress: false
 
 jobs:
   launch-phone:
-    name: ⚡ UGPixel Cloud Phone 24/7 (Debian 12 · 720p60 Sharp)
+    name: ⚡ UGCloud Android 10 (Redroid AOSP Pure · 60FPS 24/7)
     if: ${{ github.event_name == 'workflow_dispatch' || vars.AUTO_24_7 != 'false' }}
     runs-on: ${{ inputs.runner_mode || 'ubuntu-latest' }}
-    container:
-      image: debian:bookworm-slim
-      options: --device /dev/kvm --privileged -v /usr/local/lib/android/sdk:/opt/host-android-sdk:ro
     timeout-minutes: 360
     permissions: write-all
 
@@ -87,75 +87,120 @@ jobs:
       SG_PROXY: ${{ inputs.sg_proxy || secrets.SG_PROXY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      DEVICE_MODEL: ${{ inputs.device_model || 'Google Pixel 10 Pro' }}
-      ANDROID_VERSION: ${{ inputs.android_version || '34' }}
-      ANDROID_IMAGE: ${{ inputs.android_image || 'google_apis_playstore' }}
+      ROM_ENGINE: ${{ inputs.rom_engine || 'redroid-aosp10' }}
+      DEVICE_MODEL: ${{ inputs.device_model || 'Redmi K30 Pro' }}
+      RESOLUTION: ${{ inputs.resolution || '540x1200' }}
       DURATION_MINUTES: ${{ inputs.duration_minutes || '290' }}
       ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
       ANDROID_AVD_HOME: /opt/android-avd
-      HOST_ANDROID_SDK: /opt/host-android-sdk
+      HOST_ANDROID_SDK: /usr/local/lib/android/sdk
       BACKUP_DIR: /data/backups
+      REDROID_DATA_DIR: /data/redroid-data
       DEBIAN_FRONTEND: noninteractive
 
     steps:
       - name: 📥 Tải mã nguồn dự án
         uses: actions/checkout@v4
 
-      - name: 💾 Cache System Image & Emulator Android
-        uses: actions/cache@v4
-        with:
-          path: |
-            /opt/android-sdk/system-images
-            /opt/android-sdk/emulator
-          key: debian12-sysimg-emu-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v2
-
-      - name: ⚡ Cache Warm AVD + Quick Boot Snapshot (720x1600 60FPS · Boot 8-15 giây!)
-        uses: actions/cache@v4
-        with:
-          path: /opt/android-avd
-          key: debian12-avd-quickboot-720p-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v2
-
-      - name: ⚡ Cài Debian 12 Runtime, Gắn Host SDK & Tải Binary Rust Prebuilt (1 giây)
+      - name: ⚡ Chuẩn bị Rust Engine Prebuilt (<1 giây), ADB & Scrcpy v3.1
         run: |
           chmod +x scripts/*.sh
-          mkdir -p "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME" "$BACKUP_DIR" target/release
+          sudo mkdir -p "$BACKUP_DIR" "$REDROID_DATA_DIR" /usr/local/share/scrcpy
+          sudo chown -R "$(id -u):$(id -g)" "$BACKUP_DIR" "$REDROID_DATA_DIR"
+          mkdir -p target/release
 
-          bash scripts/setup-sdk.sh "$ANDROID_VERSION" "$ANDROID_IMAGE"
-
-          BIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/engine-latest/cloud-pixel-phone-linux-amd64"
-          if curl -fsSL -H "Authorization: token ${GITHUB_TOKEN}" -o target/release/cloud-pixel-phone "$BIN_URL" 2>/dev/null; then
-            chmod +x target/release/cloud-pixel-phone
-            echo "✅ Đã tải binary Rust prebuilt trong <1 giây ($(ls -lh target/release/cloud-pixel-phone | awk '{print $5}'))!"
-          else
-            echo "ℹ️ Chưa có prebuilt binary ở engine-latest — đang cài Rust & biên dịch lần đầu..."
-            apt-get install -y -qq --no-install-recommends build-essential pkg-config >/dev/null
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
-            export PATH="$HOME/.cargo/bin:$PATH"
-            cargo build --release
+          # Gắn platform-tools có sẵn trên runner hoặc cài nhanh adb
+          if [ -x /usr/local/lib/android/sdk/platform-tools/adb ]; then
+            echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
+          elif ! command -v adb >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends android-tools-adb >/dev/null
           fi
 
-      - name: 🚀 Mở Web UGPhone + Tunnel SONG SONG với Khởi Động Android (720p60 Sharp)
-        run: |
-          export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
+          # Tải song song Rust binary prebuilt + scrcpy-server v3.1 + cloudflared
+          (
+            BIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/engine-latest/cloud-pixel-phone-linux-amd64"
+            if curl -fsSL -H "Authorization: token ${GITHUB_TOKEN}" -o target/release/cloud-pixel-phone "$BIN_URL" 2>/dev/null; then
+              chmod +x target/release/cloud-pixel-phone
+              echo "✅ Đã tải binary Rust prebuilt trong <1 giây ($(ls -lh target/release/cloud-pixel-phone | awk '{print $5}'))!"
+            else
+              echo "ℹ️ Chưa có prebuilt binary — đang biên dịch Rust release..."
+              cargo build --release
+            fi
+          ) &
+          PID_BIN=$!
 
-          bash scripts/create-avd.sh "pixel10" "$ANDROID_VERSION" "$ANDROID_IMAGE"
+          (
+            if [ ! -f /usr/local/share/scrcpy/scrcpy-server-v3.1 ]; then
+              sudo curl -fsSL -o /usr/local/share/scrcpy/scrcpy-server-v3.1 \
+                https://github.com/Genymobile/scrcpy/releases/download/v3.1/scrcpy-server-v3.1
+            fi
+          ) &
+          PID_SCRCPY=$!
+
+          (
+            if [ ! -x /usr/local/bin/cloudflared ]; then
+              sudo curl -fsSL -o /usr/local/bin/cloudflared \
+                https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+              sudo chmod +x /usr/local/bin/cloudflared
+            fi
+          ) &
+          PID_CF=$!
+
+          wait "$PID_BIN" "$PID_SCRCPY" "$PID_CF"
+
+      - name: 🚀 Khởi chạy Android 10 AOSP Siêu Mượt (Redroid Native + Auto-Fallback KVM) & Web UGPhone
+        run: |
+          export PATH="/usr/local/lib/android/sdk/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
+
+          # 1. Mở Web UGPhone + Rust Engine + Cloudflare Tunnel NGAY LẬP TỨC
+          export SERVER_NODE="Redroid AOSP 10 · ${RESOLUTION}"
           bash scripts/tunnel.sh
-          bash scripts/launch-emulator.sh "pixel10"
-          bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
+
+          # 2. Khởi chạy ROM Android 10 siêu mượt (KHÔNG Google Pixel, KHÔNG Play Services bloatware!)
+          ANDROID_STARTED=0
+          if [[ "$ROM_ENGINE" == redroid-* ]]; then
+            REDROID_VER="10.0.0"
+            [ "$ROM_ENGINE" = "redroid-aosp11" ] && REDROID_VER="11.0.0"
+
+            if bash scripts/launch-redroid.sh "$REDROID_VER" "$DEVICE_MODEL" "$RESOLUTION" "${{ inputs.auto_install_apk || '' }}"; then
+              ANDROID_STARTED=1
+              echo "✅ Đã khởi động thành công Redroid Android ${REDROID_VER} (Native Container · 0% QEMU)!"
+            else
+              echo "⚠️ Redroid không khả dụng trên kernel này — tự động chuyển sang Fallback AOSP Pure KVM (Không Pixel)!"
+            fi
+          fi
+
+          # 3. Auto-Fallback hoặc chế độ AOSP Pure KVM (Android 10 / 11 default không Google Services)
+          if [ "$ANDROID_STARTED" -eq 0 ]; then
+            FALLBACK_API="29"
+            [ "$ROM_ENGINE" = "aosp11-kvm" ] && FALLBACK_API="30"
+            sudo mkdir -p "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME"
+            sudo chown -R "$(id -u):$(id -g)" "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME"
+
+            bash scripts/setup-sdk.sh "$FALLBACK_API" "default"
+            bash scripts/create-avd.sh "ugcloud_a${FALLBACK_API}" "$FALLBACK_API" "default" "$RESOLUTION"
+            bash scripts/launch-emulator.sh "ugcloud_a${FALLBACK_API}" "$RESOLUTION"
+            bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
+          fi
+
+          # 4. Tự động kích hoạt IP Việt Nam (VMESS_JSON) / Proxy cho Android 10
           bash scripts/setup-singapore-ip.sh "${SG_PROXY:-}" || true
 
+          # 5. Tự động khôi phục dữ liệu sao lưu (APK & /sdcard) từ phiên trước
           if [ "${{ inputs.auto_restore_backup != false }}" = "true" ]; then
             bash scripts/restore-data.sh || true
           fi
 
+          # 6. Duy trì phiên ổn định & tự động theo dõi
           bash scripts/keepalive.sh "$DURATION_MINUTES"
 
       - name: 💾 Tự động sao lưu dữ liệu cuối phiên (Luôn chạy trước khi chuyển tiếp 24/7)
         if: always()
         run: |
-          export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
-          bash scripts/backup-data.sh "Auto Backup 24/7 Handoff" || true
+          export PATH="/usr/local/lib/android/sdk/platform-tools:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          bash scripts/backup-data.sh "Auto Backup Android 10 24/7 Handoff" || true
 
       - name: ☁️ Lưu bản sao lưu lên GitHub Actions Artifact (30 ngày)
         if: always()
@@ -170,14 +215,14 @@ jobs:
         if: always() && !cancelled() && (inputs.enable_24_7 != false) && (vars.AUTO_24_7 != 'false')
         run: |
           if [ -n "${PAT_TOKEN:-}" ]; then
-            echo "🔁 Đang kích hoạt ngay phiên 24/7 tiếp theo qua PAT_TOKEN (không cần chờ lịch cron)..."
+            echo "🔁 Đang kích hoạt ngay phiên 24/7 tiếp theo qua PAT_TOKEN..."
             curl -sf -X POST \
               -H "Authorization: token ${PAT_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/cloud-phone.yml/dispatches" \
-              -d "{\"ref\":\"main\",\"inputs\":{\"android_version\":\"${ANDROID_VERSION}\",\"android_image\":\"${ANDROID_IMAGE}\",\"device_model\":\"${DEVICE_MODEL}\",\"duration_minutes\":\"${DURATION_MINUTES}\",\"enable_24_7\":\"true\",\"auto_restore_backup\":\"true\"}}" \
+              -d "{\"ref\":\"main\",\"inputs\":{\"rom_engine\":\"${ROM_ENGINE}\",\"device_model\":\"${DEVICE_MODEL}\",\"resolution\":\"${RESOLUTION}\",\"duration_minutes\":\"${DURATION_MINUTES}\",\"enable_24_7\":\"true\",\"auto_restore_backup\":\"true\"}}" \
               && echo "✅ Đã kích hoạt phiên 24/7 kế tiếp thành công!" \
               || echo "⚠️ Không thể dispatch bằng PAT_TOKEN — lịch cron 5 giờ tự động sẽ tiếp quản."
           else
-            echo "ℹ️ Đã bật chế độ 24/7 qua lịch cron mỗi 5 tiếng (thêm Secret PAT_TOKEN để chuyển tiếp tức thì <30 giây)."
+            echo "ℹ️ Đã bật chế độ 24/7 qua lịch cron mỗi 5 tiếng."
           fi

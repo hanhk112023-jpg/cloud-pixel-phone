@@ -97,8 +97,13 @@ pub async fn run_scrcpy_session(
 
     *state.stream_mode.write() = StreamMode::ScrcpyH264;
     *state.device_size.write() = (width, height);
-    if !device_name.is_empty() && !device_name.contains("sdk_gphone") {
-        state.stats.write().model = device_name;
+    let lower_name = device_name.to_ascii_lowercase();
+    if !device_name.is_empty()
+        && !lower_name.contains("sdk_gphone")
+        && !lower_name.contains("redroid")
+        && !lower_name.contains("generic")
+    {
+        state.stats.write().model = device_name.replace('_', " ");
     }
 
     // Tách control_sock thành reader (nhận clipboard từ Android) và writer (gửi touch/key <1ms)

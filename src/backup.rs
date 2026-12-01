@@ -80,7 +80,7 @@ pub async fn list_backups(backup_dir: &Path) -> Result<Vec<BackupMetadata>> {
             filename: fname.to_string(),
             created_at_unix: created,
             size_bytes: meta_fs.len(),
-            device_model: "Google Pixel 10 Pro".to_string(),
+            device_model: "Redmi K30 Pro".to_string(),
             android_version: "14.0".to_string(),
             apk_count: 0,
             has_sdcard: true,

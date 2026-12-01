@@ -121,10 +121,10 @@ impl Default for EngineStats {
             total_frames: 0,
             dropped_frames: 0,
             battery: 100,
-            android_version: "14.0".to_string(),
-            model: "Google Pixel 10 Pro".to_string(),
-            current_app: "Pixel Launcher".to_string(),
-            ram_info: "16 GB · KVM".to_string(),
+            android_version: "10.0".to_string(),
+            model: "Redmi K30 Pro · Android 10".to_string(),
+            current_app: "AOSP Launcher".to_string(),
+            ram_info: "AOSP 10 · Native".to_string(),
         }
     }
 }

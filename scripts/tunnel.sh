@@ -51,8 +51,8 @@ export BACKUP_DIR="$BACKUP_DIR"
 export SCRCPY_SERVER_PATH="$SCRCPY_JAR"
 export SCRCPY_VERSION="$SCRCPY_VERSION"
 export WEB_DIR="$REPO_DIR/web"
-export DEVICE_LABEL="${DEVICE_MODEL:-Google Pixel 10 Pro}"
-export SERVER_NODE="${SERVER_NODE:-Debian 12 · VN-Edge QUIC}"
+export DEVICE_LABEL="${DEVICE_MODEL:-Redmi K30 Pro · Android 10}"
+export SERVER_NODE="${SERVER_NODE:-Redroid AOSP 10 · Rust VN-Edge}"
 
 nohup "$BIN_PATH" > /tmp/rust_cloud_phone.log 2>&1 &
 RUST_PID=$!

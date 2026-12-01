@@ -119,16 +119,49 @@ impl XrayManager {
             sleep(Duration::from_millis(100)).await;
         }
 
-        // Ưu tiên dùng cổng gateway trực tiếp 10.0.2.2:10809 của Android Emulator (nhanh, ổn định, không bị adbd timeout!)
-        // Chỉ fallback sang `adb reverse 127.0.0.1:10809` trên máy vật lý / Redroid không có 10.0.2.2
+        // Tự động chọn đường kết nối trực tiếp tốt nhất từ Android ra host Xray (0.0.0.0:10809):
+        // 1. Gateway mặc định trong Redroid Docker container (ví dụ 172.17.0.1)
+        // 2. Gateway QEMU SLIRP trên Android Emulator (10.0.2.2)
+        // 3. Fallback `adb reverse tcp:10809 tcp:10809` (127.0.0.1)
         if adb.is_device_ready().await {
-            let emu_probe = format!("toybox nc -w 2 10.0.2.2 {} </dev/null", XRAY_HTTP_PORT);
-            let proxy_addr = if matches!(adb.run(&["shell", &emu_probe], 4).await, Ok((true, _, _))) {
-                format!("10.0.2.2:{}", XRAY_HTTP_PORT)
-            } else {
-                let port_spec = format!("tcp:{}", XRAY_HTTP_PORT);
-                let _ = adb.run(&["reverse", &port_spec, &port_spec], 5).await;
-                format!("127.0.0.1:{}", XRAY_HTTP_PORT)
+            let mut candidates: Vec<String> = Vec::new();
+            if let Ok((true, gw_out, _)) = adb
+                .run(
+                    &["shell", "ip route | awk '/^default/{print $3; exit}'"],
+                    3,
+                )
+                .await
+            {
+                let gw = gw_out.trim().to_string();
+                if !gw.is_empty() && gw.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                    candidates.push(gw);
+                }
+            }
+            for host in ["172.17.0.1", "10.0.2.2"] {
+                if !candidates.iter().any(|c| c == host) {
+                    candidates.push(host.to_string());
+                }
+            }
+
+            let mut selected: Option<String> = None;
+            for host in candidates {
+                let probe_cmd = format!(
+                    "(toybox nc -w 2 {0} {1} </dev/null || nc -w 2 {0} {1} </dev/null) >/dev/null 2>&1",
+                    host, XRAY_HTTP_PORT
+                );
+                if matches!(adb.run(&["shell", &probe_cmd], 4).await, Ok((true, _, _))) {
+                    selected = Some(format!("{}:{}", host, XRAY_HTTP_PORT));
+                    break;
+                }
+            }
+
+            let proxy_addr = match selected {
+                Some(addr) => addr,
+                None => {
+                    let port_spec = format!("tcp:{}", XRAY_HTTP_PORT);
+                    let _ = adb.run(&["reverse", &port_spec, &port_spec], 5).await;
+                    format!("127.0.0.1:{}", XRAY_HTTP_PORT)
+                }
             };
 
             if let Ok((true, _, _)) = adb
@@ -293,14 +326,14 @@ pub fn build_xray_config(p: &VmessProfile) -> Value {
         "inbounds": [
             {
                 "tag": "http-in",
-                "listen": "127.0.0.1",
+                "listen": "0.0.0.0",
                 "port": XRAY_HTTP_PORT,
                 "protocol": "http",
                 "settings": { "allowTransparent": false }
             },
             {
                 "tag": "socks-in",
-                "listen": "127.0.0.1",
+                "listen": "0.0.0.0",
                 "port": XRAY_SOCKS_PORT,
                 "protocol": "socks",
                 "settings": { "udp": true }

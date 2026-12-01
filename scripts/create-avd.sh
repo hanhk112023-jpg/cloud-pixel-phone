@@ -5,9 +5,11 @@
 # ==============================================================================
 set -euo pipefail
 
-AVD_NAME="${1:-pixel10}"
-API_LEVEL="${2:-34}"
-IMAGE_VARIANT="${3:-google_apis_playstore}"
+AVD_NAME="${1:-ugcloud_a10}"
+API_LEVEL="${2:-29}"
+IMAGE_VARIANT="${3:-default}"
+RESOLUTION="${4:-540x1200}"
+DEVICE_MODEL="${DEVICE_MODEL:-Redmi K30 Pro}"
 ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
 AVD_HOME="${ANDROID_AVD_HOME:-/opt/android-avd}"
 
@@ -19,6 +21,15 @@ export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platfo
 
 AVD_PATH="$AVD_HOME/$AVD_NAME.avd"
 IMAGE_TAG="system-images;android-${API_LEVEL};${IMAGE_VARIANT};x86_64"
+
+case "$RESOLUTION" in
+    720x1600)
+        LCD_W=720; LCD_H=1600; LCD_DPI=320 ;;
+    720x1280)
+        LCD_W=720; LCD_H=1280; LCD_DPI=280 ;;
+    *)
+        LCD_W=540; LCD_H=1200; LCD_DPI=240 ;;
+esac
 
 # Nếu AVD ấm (kèm Quick Boot Snapshot) đã được phục hồi từ Cache -> DÙNG NGAY (0 giây tạo mới!)
 if [ -f "$AVD_PATH/config.ini" ] && [ -f "$AVD_PATH/userdata-qemu.img" ]; then
@@ -33,17 +44,14 @@ EOF
 fi
 
 echo "============================================================"
-echo "📱 Tạo mới thiết bị ảo Google Pixel 10 Pro (API $API_LEVEL · $IMAGE_VARIANT)..."
+echo "📱 Tạo mới thiết bị ảo AOSP Pure ${DEVICE_MODEL} (Android API $API_LEVEL · $IMAGE_VARIANT · ${LCD_W}x${LCD_H})..."
 echo "============================================================"
 
 avdmanager delete avd -n "$AVD_NAME" >/dev/null 2>&1 || true
 rm -rf "$AVD_PATH" "$AVD_HOME/$AVD_NAME.ini"
 
-if echo no | avdmanager create avd -n "$AVD_NAME" -p "$AVD_PATH" -k "$IMAGE_TAG" -d "pixel_7" --force 2>/dev/null; then
-    echo "✅ Đã tạo AVD với profile Pixel 7 cơ sở"
-else
-    echo no | avdmanager create avd -n "$AVD_NAME" -p "$AVD_PATH" -k "$IMAGE_TAG" --force
-fi
+# Không dùng profile Pixel nặng — tạo từ Generic AOSP siêu nhẹ
+echo no | avdmanager create avd -n "$AVD_NAME" -p "$AVD_PATH" -k "$IMAGE_TAG" --force
 
 CONFIG_FILE="$AVD_PATH/config.ini"
 mkdir -p "$AVD_PATH"
@@ -52,17 +60,20 @@ touch "$CONFIG_FILE"
 CPU_CORES=$(nproc 2>/dev/null || echo 4)
 [ "$CPU_CORES" -gt 4 ] && CPU_CORES=4
 
+PLAYSTORE_FLAG="false"
+[ "$IMAGE_VARIANT" = "google_apis_playstore" ] && PLAYSTORE_FLAG="true"
+
 cat << EOF >> "$CONFIG_FILE"
-hw.device.name=Pixel 10 Pro
-hw.device.manufacturer=Google
+hw.device.name=${DEVICE_MODEL}
+hw.device.manufacturer=Xiaomi
 hw.cpu.ncore=${CPU_CORES}
-hw.ramSize=3072
-vm.heapSize=512
-disk.dataPartition.size=16G
-PlayStore.enabled=true
-hw.lcd.width=720
-hw.lcd.height=1600
-hw.lcd.density=320
+hw.ramSize=2048
+vm.heapSize=384
+disk.dataPartition.size=12G
+PlayStore.enabled=${PLAYSTORE_FLAG}
+hw.lcd.width=${LCD_W}
+hw.lcd.height=${LCD_H}
+hw.lcd.density=${LCD_DPI}
 hw.camera.back=none
 hw.camera.front=none
 hw.gps=yes
@@ -74,7 +85,7 @@ hw.keyboard=yes
 hw.mainKeys=no
 showDeviceFrame=no
 skin.dynamic=yes
-skin.name=720x1600
+skin.name=${LCD_W}x${LCD_H}
 skin.path=_no_skin
 fastboot.chosenSnapshotFile=
 fastboot.forceChosenSnapshotBoot=no
@@ -89,4 +100,4 @@ path.rel=avd/$AVD_NAME.avd
 target=android-${API_LEVEL}
 EOF
 
-echo "✅ Tạo AVD thành công (${CPU_CORES} vCPU · Quick Boot Enabled)"
+echo "✅ Tạo AVD AOSP Pure thành công (${CPU_CORES} vCPU · ${LCD_W}x${LCD_H}@${LCD_DPI}dpi · Quick Boot Enabled)"

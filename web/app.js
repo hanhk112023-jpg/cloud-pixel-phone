@@ -454,7 +454,7 @@
         : `${msg.bitrate_kbps} Kbps`;
       statEncode.textContent = `${msg.encode_ms.toFixed(1)} ms`;
       cardBattery.textContent = `${msg.battery}%`;
-      cardCurrentApp.textContent = msg.current_app || 'Pixel Launcher';
+      cardCurrentApp.textContent = msg.current_app || 'AOSP Launcher';
       cardUptime.textContent = formatUptime(msg.uptime_secs);
     } else if (msg.type === 'clipboard' && msg.text) {
       if (navigator.clipboard && navigator.clipboard.writeText) {

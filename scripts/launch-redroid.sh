@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# UGCloud Android 10 Turbo — Redroid AOSP Pure Container (Siêu Mượt, Không Pixel)
+# Chạy trực tiếp trên Linux Kernel (0% overhead QEMU VM), boot ~10s, hỗ trợ ARM!
+# ==============================================================================
+set -euo pipefail
+
+REDROID_VER="${1:-10.0.0}"
+DEVICE_MODEL="${2:-Redmi K30 Pro}"
+RESOLUTION="${3:-540x1200}"
+AUTO_INSTALL_APK="${4:-}"
+DATA_DIR="${REDROID_DATA_DIR:-/data/redroid-data}"
+CONTAINER_NAME="ugcloud-android"
+SUDO=""
+[ "$(id -u)" -ne 0 ] && SUDO="sudo"
+
+echo "============================================================"
+echo "⚡ [1/4] Chuẩn bị Kernel Binder & Docker cho Redroid Android ${REDROID_VER}"
+echo "============================================================"
+
+if ! command -v docker >/dev/null 2>&1; then
+    echo "⚠️ Không tìm thấy Docker trên host — cần fallback sang AOSP Pure KVM."
+    exit 10
+fi
+
+# Nạp module binder_linux (thử trực tiếp trước, nếu thiếu mới tải linux-modules-extra)
+ensure_binder() {
+    if [ -e /dev/binder ] || [ -e /dev/binderfs/binder-control ] || grep -qw binder /proc/filesystems 2>/dev/null; then
+        return 0
+    fi
+    $SUDO modprobe binder_linux devices="binder,hwbinder,vndbinder" 2>/dev/null || true
+    if [ -e /dev/binder ] || [ -e /dev/binderfs/binder-control ] || grep -qw binder /proc/filesystems 2>/dev/null; then
+        return 0
+    fi
+    echo "📦 Đang cài linux-modules-extra-$(uname -r) để kích hoạt kernel binder..."
+    export DEBIAN_FRONTEND=noninteractive
+    $SUDO apt-get update -qq >/dev/null 2>&1 || true
+    $SUDO apt-get install -y -qq --no-install-recommends "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 || true
+    $SUDO modprobe binder_linux devices="binder,hwbinder,vndbinder" 2>/dev/null || true
+    if [ -e /dev/binder ] || [ -e /dev/binderfs/binder-control ] || grep -qw binder /proc/filesystems 2>/dev/null; then
+        return 0
+    fi
+    return 1
+}
+
+if ! ensure_binder; then
+    echo "⚠️ Kernel hiện tại ($(uname -r)) không hỗ trợ binder_linux/binderfs — sẽ tự động fallback sang AOSP Pure KVM!"
+    exit 10
+fi
+
+# Nếu kernel hỗ trợ binderfs (Linux 5.x/6.x), mount sẵn /dev/binderfs
+if grep -qw binder /proc/filesystems 2>/dev/null && [ ! -e /dev/binderfs/binder-control ]; then
+    $SUDO mkdir -p /dev/binderfs
+    $SUDO mount -t binder binder /dev/binderfs 2>/dev/null || true
+fi
+
+# Thử nạp ashmem (không bắt buộc vì đã bật androidboot.use_memfd=true)
+$SUDO modprobe ashmem_linux 2>/dev/null || true
+echo "✅ Kernel Binder sẵn sàng (kernel $(uname -r))!"
+
+# Parse độ phân giải + DPI tối ưu
+case "$RESOLUTION" in
+    720x1600)
+        RES_W=720; RES_H=1600; RES_DPI=320 ;;
+    720x1280)
+        RES_W=720; RES_H=1280; RES_DPI=280 ;;
+    *)
+        RES_W=540; RES_H=1200; RES_DPI=240 ;;
+esac
+
+# Hồ sơ thiết bị mượt không phải Google Pixel (không dấu cách để /init parse chuẩn)
+case "$DEVICE_MODEL" in
+    *"OnePlus"*)
+        PROP_BRAND="OnePlus"; PROP_MFG="OnePlus"; PROP_DEVICE="OnePlus8Pro"; PROP_MODEL="IN2023"; PROP_NAME="OnePlus8Pro" ;;
+    *"ROG"*)
+        PROP_BRAND="asus"; PROP_MFG="asus"; PROP_DEVICE="ASUS_I003D"; PROP_MODEL="ASUS_I003D"; PROP_NAME="WW_I003D" ;;
+    *"Samsung"*|*"Galaxy"*)
+        PROP_BRAND="samsung"; PROP_MFG="samsung"; PROP_DEVICE="x1q"; PROP_MODEL="SM-G981B"; PROP_NAME="x1qxx" ;;
+    *)
+        PROP_BRAND="Redmi"; PROP_MFG="Xiaomi"; PROP_DEVICE="lmi"; PROP_MODEL="Redmi_K30_Pro"; PROP_NAME="lmi" ;;
+esac
+
+# Phát hiện GPU phần cứng (nếu chạy trên VPS/Server có GPU thì tự bật host GPU)
+GPU_MODE="guest"
+GPU_DOCKER_ARGS=()
+if [ -e /dev/dri/renderD128 ]; then
+    GPU_MODE="host"
+    GPU_DOCKER_ARGS+=(--device /dev/dri:/dev/dri)
+    echo "🎮 Phát hiện GPU phần cứng (/dev/dri) — kích hoạt Redroid GPU Host 60-120 FPS!"
+else
+    echo "⚡ Chế độ Redroid Native Container (0% QEMU overhead · ${RES_W}x${RES_H}@${RES_DPI}dpi · 60 FPS)"
+fi
+
+IMAGE="redroid/redroid:${REDROID_VER}-latest"
+
+echo "============================================================"
+echo "📥 [2/4] Tải & Khởi chạy ROM AOSP thuần: ${IMAGE} (${DEVICE_MODEL})"
+echo "============================================================"
+$SUDO mkdir -p "$DATA_DIR"
+$SUDO docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+
+$SUDO docker pull "$IMAGE"
+
+# Gắn binderfs nếu có trên host
+BINDER_MOUNTS=()
+if [ -d /dev/binderfs ]; then
+    BINDER_MOUNTS+=(-v /dev/binderfs:/dev/binderfs)
+fi
+
+$SUDO docker run -itd --rm --privileged \
+    --name "$CONTAINER_NAME" \
+    --memory-swappiness=0 \
+    "${GPU_DOCKER_ARGS[@]}" \
+    "${BINDER_MOUNTS[@]}" \
+    -v "${DATA_DIR}:/data" \
+    -p 127.0.0.1:5555:5555 \
+    "$IMAGE" \
+    "androidboot.redroid_gpu_mode=${GPU_MODE}" \
+    "androidboot.redroid_width=${RES_W}" \
+    "androidboot.redroid_height=${RES_H}" \
+    "androidboot.redroid_dpi=${RES_DPI}" \
+    "androidboot.redroid_fps=60" \
+    "androidboot.use_memfd=true" \
+    "androidboot.redroid_net_ndns=2" \
+    "androidboot.redroid_net_dns1=1.1.1.1" \
+    "androidboot.redroid_net_dns2=8.8.8.8" \
+    "ro.product.model=${PROP_MODEL}" \
+    "ro.product.brand=${PROP_BRAND}" \
+    "ro.product.manufacturer=${PROP_MFG}" \
+    "ro.product.device=${PROP_DEVICE}" \
+    "ro.product.name=${PROP_NAME}" \
+    "ro.enable.native.bridge.exec=1" \
+    "ro.dalvik.vm.native.bridge=libndk_translation.so" \
+    "ro.secure=0" \
+    "ro.adb.secure=0"
+
+echo "============================================================"
+echo "🚀 [3/4] Kết nối ADB tới Redroid Android ${REDROID_VER} (127.0.0.1:5555)..."
+echo "============================================================"
+adb start-server >/dev/null 2>&1 || true
+
+BOOTED=0
+T0=$(date +%s)
+for sec in $(seq 1 65); do
+    if ! $SUDO docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+        echo "⚠️ Container Redroid thoát sớm sau ${sec}s! Log:"
+        $SUDO docker logs "$CONTAINER_NAME" 2>&1 | tail -n 40 || true
+        exit 11
+    fi
+
+    adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+    STATUS="$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+    if [ "$STATUS" = "1" ]; then
+        ELAPSED=$(( $(date +%s) - T0 ))
+        echo "🎉 Redroid Android ${REDROID_VER} (${DEVICE_MODEL}) sẵn sàng chỉ sau ${ELAPSED} giây!"
+        BOOTED=1
+        break
+    fi
+
+    if [ $((sec % 10)) -eq 0 ]; then
+        echo "⏳ Đang khởi động Redroid Android ${REDROID_VER}... (${sec}s)"
+    fi
+    sleep 1
+done
+
+if [ "$BOOTED" -ne 1 ]; then
+    echo "⚠️ Redroid không boot kịp sau 65s! Log:"
+    $SUDO docker logs "$CONTAINER_NAME" 2>&1 | tail -n 40 || true
+    $SUDO docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    exit 12
+fi
+
+echo "============================================================"
+echo "⚙️ [4/4] Tinh chỉnh siêu mượt 60 FPS & Tắt toàn bộ hiệu ứng nặng"
+echo "============================================================"
+ADB="adb -s 127.0.0.1:5555"
+
+$ADB shell settings put global stay_on_while_plugged_in 3 || true
+$ADB shell settings put system screen_off_timeout 2147483647 || true
+$ADB shell settings put global window_animation_scale 0.0 || true
+$ADB shell settings put global transition_animation_scale 0.0 || true
+$ADB shell settings put global animator_duration_scale 0.0 || true
+$ADB shell settings put global disable_window_blurs 1 || true
+$ADB shell settings put secure lockscreen.disabled 1 || true
+$ADB shell locksettings set-disabled true 2>/dev/null || true
+$ADB shell wm dismiss-keyguard 2>/dev/null || true
+$ADB shell setprop persist.sys.timezone Asia/Ho_Chi_Minh 2>/dev/null || true
+$ADB shell input keyevent 3 || true
+
+echo "📱 Thông tin ROM thực tế:"
+echo "   Android : $($ADB shell getprop ro.build.version.release | tr -d '\r')"
+echo "   Model   : $($ADB shell getprop ro.product.model | tr -d '\r') ($DEVICE_MODEL)"
+echo "   ABI     : $($ADB shell getprop ro.product.cpu.abilist | tr -d '\r')"
+echo "   Screen  : $($ADB shell wm size | tr -d '\r')"
+
+if [ -n "$AUTO_INSTALL_APK" ]; then
+    echo "📦 Đang tự động tải & cài đặt APK: $AUTO_INSTALL_APK"
+    TMP_APK="/tmp/auto_app.apk"
+    if curl -fsSL -o "$TMP_APK" "$AUTO_INSTALL_APK"; then
+        $ADB install -r -g "$TMP_APK" || echo "⚠️ Cài APK có cảnh báo nhỏ."
+        rm -f "$TMP_APK"
+        echo "✅ Cài APK hoàn tất!"
+    fi
+fi
+
+adb devices -l

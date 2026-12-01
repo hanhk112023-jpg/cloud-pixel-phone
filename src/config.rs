@@ -51,11 +51,11 @@ pub struct ServerConfig {
     pub enable_demo_fallback: bool,
 
     /// Tên máy hiển thị trên giao diện UGPhone
-    #[arg(long, env = "DEVICE_LABEL", default_value = "Google Pixel 10 Pro")]
+    #[arg(long, env = "DEVICE_LABEL", default_value = "Redmi K30 Pro · Android 10")]
     pub device_label: String,
 
     /// Nhãn node máy chủ hiển thị cho người dùng VN
-    #[arg(long, env = "SERVER_NODE", default_value = "Debian 12 · VN-Edge QUIC")]
+    #[arg(long, env = "SERVER_NODE", default_value = "Redroid AOSP 10 · Rust VN-Edge")]
     pub server_node: String,
 
     /// Thư mục lưu trữ các bản sao lưu dữ liệu Cloud Phone (.tar.gz)
@@ -67,11 +67,11 @@ pub struct ServerConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QualityPreset {
-    /// Tối ưu nhất cho IP Việt Nam: băng thông thấp, phản hồi siêu nhanh, 60 FPS
+    /// Tối ưu nhất cho IP Việt Nam: siêu mượt 60 FPS, độ trễ mã hóa H.264 tối thiểu
     VnTurbo = 0,
     /// Cân bằng HD 720p 60 FPS
     Balanced = 1,
-    /// Độ nét cao FHD 1080p 60 FPS (cho cáp quang băng thông tốt)
+    /// Độ nét cao FHD 60 FPS
     Ultra = 2,
     /// Tiết kiệm dữ liệu cho 4G/3G yếu hoặc giờ cao điểm đứt cáp
     Saver = 3,
@@ -96,28 +96,28 @@ impl QualityPreset {
         match self {
             Self::VnTurbo => "Siêu Mượt (VN Tối Ưu)",
             Self::Balanced => "HD 720p (Cân Bằng)",
-            Self::Ultra => "FHD 1080p (Siêu Nét)",
+            Self::Ultra => "FHD (Siêu Nét)",
             Self::Saver => "Tiết Kiệm (4G / Cao Điểm)",
         }
     }
 
-    /// Chiều dài cạnh lớn nhất cho scrcpy-server (khớp 1:1 độ phân giải 720x1600 để cực sắc nét)
+    /// Chiều dài cạnh lớn nhất cho scrcpy-server (khớp 1:1 độ phân giải 540x1200 siêu mượt)
     pub fn scrcpy_max_size(&self) -> u32 {
         match self {
-            Self::VnTurbo => 1600,  // 720x1600 native 1:1 sắc nét, mượt 60 FPS
-            Self::Balanced => 1600, // 720x1600 bitrate cao
-            Self::Ultra => 2400,    // 1080x2400 siêu nét
-            Self::Saver => 1280,    // 576x1280 cho 4G yếu
+            Self::VnTurbo => 1280,  // 540x1200 / 576x1280 native 1:1 cực nhẹ CPU & siêu mượt 60 FPS
+            Self::Balanced => 1600, // 720x1600 sắc nét
+            Self::Ultra => 1920,    // FHD sắc nét cao
+            Self::Saver => 960,     // 432x960 siêu nhẹ cho 4G yếu
         }
     }
 
-    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec (sắc nét 720p mà không gây nghẽn TCP trên tuyến VN-US)
+    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec (giảm nghẽn hàng đợi mạng & độ trễ khung hình)
     pub fn video_bit_rate(&self) -> u32 {
         match self {
-            Self::VnTurbo => 2_200_000,  // 2.2 Mbps sắc nét 720p & không tụt ping
-            Self::Balanced => 3_800_000, // 3.8 Mbps HD rõ nét
-            Self::Ultra => 6_500_000,    // 6.5 Mbps siêu nét
-            Self::Saver => 1_100_000,    // 1.1 Mbps tiết kiệm 4G
+            Self::VnTurbo => 1_800_000,  // 1.8 Mbps siêu mượt 60 FPS, không tụt ping
+            Self::Balanced => 3_000_000, // 3.0 Mbps HD rõ nét
+            Self::Ultra => 5_000_000,    // 5.0 Mbps siêu nét
+            Self::Saver => 900_000,      // 900 Kbps tiết kiệm 4G
         }
     }
 

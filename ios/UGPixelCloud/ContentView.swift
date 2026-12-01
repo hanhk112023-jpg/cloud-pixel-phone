@@ -189,7 +189,7 @@ struct ContentView: View {
                                     .foregroundColor(liveURL.isEmpty ? Color.orange : accentEmerald)
                             }
 
-                            Text("Google Pixel 10 Pro")
+                            Text("Redmi K30 Pro · Android 10")
                                 .font(.title3.bold())
                                 .foregroundColor(.white)
 

@@ -24,15 +24,33 @@ impl AdbClient {
     }
 
     /// Kiểm tra xem có thiết bị Android nào đang online qua ADB hay không
+    /// (Tự động kết nối TCP 127.0.0.1:5555 nếu đang chạy Redroid container)
     pub async fn is_device_ready(&self) -> bool {
         let mut cmd = self.base_command();
         cmd.arg("get-state");
-        match timeout(Duration::from_secs(2), cmd.output()).await {
-            Ok(Ok(out)) => {
-                out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "device"
+        if let Ok(Ok(out)) = timeout(Duration::from_secs(2), cmd.output()).await {
+            if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "device" {
+                return true;
             }
-            _ => false,
         }
+
+        // Nếu chưa có thiết bị nhưng cổng Redroid 127.0.0.1:5555 đang mở -> tự adb connect ngay
+        if tokio::net::TcpStream::connect(("127.0.0.1", 5555))
+            .await
+            .is_ok()
+        {
+            let mut conn = Command::new(&self.bin);
+            conn.args(["connect", "127.0.0.1:5555"]);
+            let _ = timeout(Duration::from_secs(2), conn.output()).await;
+
+            let mut retry = self.base_command();
+            retry.arg("get-state");
+            if let Ok(Ok(out)) = timeout(Duration::from_secs(2), retry.output()).await {
+                return out.status.success()
+                    && String::from_utf8_lossy(&out.stdout).trim() == "device";
+            }
+        }
+        false
     }
 
     /// Thực thi lệnh ADB bất đồng bộ với timeout an toàn

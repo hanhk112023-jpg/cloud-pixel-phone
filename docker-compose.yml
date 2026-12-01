@@ -11,14 +11,14 @@ services:
       PORT: "8080"
       BACKUP_DIR: "/data/backups"
       SERVER_NODE: "Debian 12 · VN Direct BBR"
-      DEVICE_LABEL: "Google Pixel 10 Pro"
+      DEVICE_LABEL: "Redmi K30 Pro · Android 10"
     volumes:
       - ./backups:/data/backups
 
-  # Tùy chọn: Chạy Android 14 Redroid ngay trên VPS Debian (docker compose --profile android up -d)
+  # Chạy Android 10 Redroid AOSP Pure siêu mượt ngay trên VPS Debian (docker compose --profile android up -d)
   android-redroid:
-    image: redroid/redroid:14.0.0-latest
-    container_name: ugpixel-android14
+    image: redroid/redroid:10.0.0-latest
+    container_name: ugcloud-android10
     profiles: ["android"]
     restart: unless-stopped
     privileged: true
@@ -27,8 +27,14 @@ services:
     volumes:
       - ./android-data:/data
     command:
-      - androidboot.redroid_width=1080
-      - androidboot.redroid_height=2400
-      - androidboot.redroid_dpi=420
+      - androidboot.redroid_width=540
+      - androidboot.redroid_height=1200
+      - androidboot.redroid_dpi=240
       - androidboot.redroid_fps=60
       - androidboot.redroid_gpu_mode=guest
+      - androidboot.use_memfd=true
+      - ro.product.model=Redmi_K30_Pro
+      - ro.product.brand=Redmi
+      - ro.product.manufacturer=Xiaomi
+      - ro.enable.native.bridge.exec=1
+      - ro.dalvik.vm.native.bridge=libndk_translation.so
