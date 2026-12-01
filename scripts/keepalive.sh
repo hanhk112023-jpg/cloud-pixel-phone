@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Heartbeat & Keep-Alive Loop for Cloud Android Phone
+# Heartbeat & Keep-Alive Monitor for Rust Cloud Phone Engine + Android Emulator
 # ==============================================================================
 set -euo pipefail
 
 MINUTES="${1:-300}"
+APP_PORT="${PORT:-8080}"
 SECONDS_TOTAL=$((MINUTES * 60))
 START_TIME=$(date +%s)
 END_TIME=$((START_TIME + SECONDS_TOTAL))
 
 echo "============================================================"
-echo "⏱️ Duy trì điện thoại hoạt động trong $MINUTES phút..."
+echo "⏱️ Duy trì UGPixel Cloud Phone (Rust) hoạt động trong $MINUTES phút..."
 echo "============================================================"
 
 URL="$(cat /tmp/cloud_phone_url.txt 2>/dev/null || echo 'Chưa rõ URL')"
@@ -26,20 +27,21 @@ while true; do
 
     REM_MIN=$((REMAINING / 60))
     REM_SEC=$((REMAINING % 60))
-
-    # Đọc RAM và tình trạng máy
     MEM_INFO=$(free -m | awk '/Mem:/ {print $3"MB / "$2"MB"}')
     CPU_LOAD=$(uptime | awk -F'load average:' '{ print $2 }')
 
-    echo "💓 [Heartbeat] Còn lại: ${REM_MIN}p ${REM_SEC}s | RAM: $MEM_INFO | Load: $CPU_LOAD | Web: $URL"
+    RUST_OK="OFFLINE"
+    if curl -sf "http://127.0.0.1:${APP_PORT}/api/ping" >/dev/null 2>&1; then
+        RUST_OK="ONLINE"
+    fi
 
-    # Kiểm tra xem emulator còn sống không
+    echo "💓 [Heartbeat] Còn lại: ${REM_MIN}p ${REM_SEC}s | Rust: $RUST_OK | RAM: $MEM_INFO | Load:$CPU_LOAD | Web: $URL"
+
     if ! adb shell getprop sys.boot_completed >/dev/null 2>&1; then
-        echo "⚠️ Cảnh báo: Mất kết nối ADB với emulator, đang thử kết nối lại..."
+        echo "⚠️ Mất kết nối ADB với emulator, đang thử khôi phục..."
         adb reconnect || true
     fi
 
-    # Ngủ 60 giây giữa các nhịp tim
     sleep 60
 done
 

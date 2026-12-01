@@ -1,123 +1,135 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Setup Web Streaming, Reverse Proxy & Cloudflare Quick Tunnel
+# Cloud Pixel Phone (Rust Engine) — VN Ultra-Low-Latency Launcher & CF QUIC Tunnel
 # ==============================================================================
 set -euo pipefail
 
 REPO_DIR="${GITHUB_WORKSPACE:-$(pwd)}"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
+APP_PORT="${PORT:-8080}"
+SCRCPY_VERSION="3.1"
+SCRCPY_JAR="/usr/local/share/scrcpy/scrcpy-server-v${SCRCPY_VERSION}"
+BIN_PATH="$REPO_DIR/target/release/cloud-pixel-phone"
 
 echo "============================================================"
-echo "🌐 [1/4] Khởi động Scrcpy Web Streaming Service (Port 8000)"
+echo "⚡ [1/4] Tối ưu hóa mạng nhân Linux cho đường truyền IP Việt Nam"
 echo "============================================================"
+# Giảm buffer TCP outbound để ngăn phình độ trễ (bufferbloat) trên tuyến quốc tế VN
+sudo sysctl -w net.core.default_qdisc=fq 2>/dev/null || true
+sudo sysctl -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
+sudo sysctl -w net.ipv4.tcp_notsent_lowat=16384 2>/dev/null || true
+sudo sysctl -w net.ipv4.tcp_low_latency=1 2>/dev/null || true
 
-# Chạy Scrcpy Web bằng Docker image tối ưu
-docker rm -f scrcpy-web >/dev/null 2>&1 || true
-if docker run -d \
-    --name scrcpy-web \
-    --restart unless-stopped \
-    --network host \
-    --privileged \
-    shmayro/scrcpy-web:latest; then
-    echo "Đang chờ scrcpy-web khởi động..."
-    for _ in $(seq 1 20); do
-        if curl -s -m 2 http://127.0.0.1:8000/ >/dev/null 2>&1; then
-            echo "✅ Scrcpy Web Service đã hoạt động!"
-            break
-        fi
-        sleep 2
-    done
-else
-    echo "⚠️ Docker scrcpy-web không khả dụng, sử dụng bộ truyền Canvas REST Stream tích hợp sẵn."
+echo "============================================================"
+echo "📦 [2/4] Chuẩn bị Scrcpy Server v${SCRCPY_VERSION} & Rust Binary"
+echo "============================================================"
+if [ ! -f "$SCRCPY_JAR" ]; then
+    sudo mkdir -p /usr/local/share/scrcpy
+    sudo curl -fsSL -o "$SCRCPY_JAR" \
+        "https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VERSION}/scrcpy-server-v${SCRCPY_VERSION}"
+    echo "✅ Đã tải scrcpy-server v${SCRCPY_VERSION}"
+fi
+
+if [ ! -x "$BIN_PATH" ]; then
+    echo "🔨 Đang biên dịch Cloud Pixel Phone Rust (release)..."
+    (cd "$REPO_DIR" && cargo build --release)
 fi
 
 echo "============================================================"
-echo "⚙️ [2/4] Khởi động Python ADB Control REST API (Port 5000)"
+echo "🚀 [3/4] Khởi chạy Rust Ultra-Low-Latency Engine (Port ${APP_PORT})"
 echo "============================================================"
+pkill -f "cloud-pixel-phone" 2>/dev/null || true
+sleep 0.5
 
-# Cài đặt Pillow & WebSockets cho Python môi trường hiện tại để nén JPEG siêu tốc (18 KB/frame)
-python3 -m pip install --break-system-packages --no-cache-dir pillow websockets 2>/dev/null || pip install --no-cache-dir pillow websockets 2>/dev/null || true
+export HOST="0.0.0.0"
+export PORT="$APP_PORT"
+export SCRCPY_SERVER_PATH="$SCRCPY_JAR"
+export SCRCPY_VERSION="$SCRCPY_VERSION"
+export WEB_DIR="$REPO_DIR/web"
+export DEVICE_LABEL="${DEVICE_MODEL:-Google Pixel 10 Pro}"
+export SERVER_NODE="${SERVER_NODE:-VN-Edge · Cloudflare QUIC}"
 
-export API_PORT=5000
-nohup python3 "$REPO_DIR/server/web_dashboard.py" > /tmp/api_server.log 2>&1 &
-echo "✅ API Server đã khởi chạy (PID: $!)"
+nohup "$BIN_PATH" > /tmp/rust_cloud_phone.log 2>&1 &
+RUST_PID=$!
+
+for _ in $(seq 1 20); do
+    if curl -sf "http://127.0.0.1:${APP_PORT}/api/ping" >/dev/null 2>&1; then
+        echo "✅ Rust Cloud Phone Engine đã sẵn sàng (PID: ${RUST_PID}, Port: ${APP_PORT})!"
+        break
+    fi
+    sleep 0.5
+done
 
 echo "============================================================"
-echo "🔀 [3/4] Cấu hình Nginx Unified Gateway (Port 80)"
+echo "🌐 [4/4] Khởi động Cloudflare Quick Tunnel (QUIC ưu tiên cho IP VN)"
 echo "============================================================"
-
-sudo systemctl stop apache2 2>/dev/null || sudo service apache2 stop 2>/dev/null || true
-sudo cp "$REPO_DIR/scripts/nginx.conf" /etc/nginx/sites-available/default
-sudo nginx -t
-sudo systemctl restart nginx || sudo service nginx restart
-echo "✅ Nginx Unified Gateway đã kích hoạt thành công!"
-
-echo "============================================================"
-echo "🚀 [4/4] Khởi động Cloudflare Quick Tunnel (Public HTTPS)"
-echo "============================================================"
-
 if [ ! -x /usr/local/bin/cloudflared ]; then
-    sudo curl -fsSL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+    sudo curl -fsSL -o /usr/local/bin/cloudflared \
+        https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
     sudo chmod +x /usr/local/bin/cloudflared
 fi
 
-nohup /usr/local/bin/cloudflared tunnel \
-    --url "http://127.0.0.1:80" \
-    --no-autoupdate \
-    --protocol http2 \
-    > /tmp/cloudflared.log 2>&1 &
+start_tunnel() {
+    local proto="$1"
+    rm -f /tmp/cloudflared.log
+    pkill -f "cloudflared tunnel" 2>/dev/null || true
+    nohup /usr/local/bin/cloudflared tunnel \
+        --url "http://127.0.0.1:${APP_PORT}" \
+        --no-autoupdate \
+        --protocol "$proto" \
+        --edge-ip-version auto \
+        > /tmp/cloudflared.log 2>&1 &
 
-TUNNEL_URL=""
-for _ in $(seq 1 45); do
-    TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
-    [ -n "$TUNNEL_URL" ] && break
-    sleep 2
-done
+    local url=""
+    for _ in $(seq 1 20); do
+        url=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
+        [ -n "$url" ] && break
+        sleep 1.5
+    done
+    echo "$url"
+}
+
+# Ưu tiên QUIC (UDP/HTTP3) để loại bỏ TCP Head-of-Line blocking khi mạng VN rớt gói
+TUNNEL_URL=$(start_tunnel "quic")
+TUNNEL_PROTO="QUIC (UDP/HTTP3)"
+
+if [ -z "$TUNNEL_URL" ]; then
+    echo "⚠️ UDP/QUIC bị chặn trên runner, tự động chuyển sang HTTP/2..."
+    TUNNEL_URL=$(start_tunnel "http2")
+    TUNNEL_PROTO="HTTP/2"
+fi
 
 if [ -z "$TUNNEL_URL" ]; then
     echo "::error::Không thể tạo Cloudflare Tunnel! Chi tiết log:"
-    cat /tmp/cloudflared.log
+    cat /tmp/cloudflared.log || true
     exit 1
 fi
 
 echo "============================================================"
-echo "🎉 ĐIỆN THOẠI CLOUD GOOGLE PIXEL 10 PRO ĐÃ TRỰC TUYẾN!"
-echo "============================================================"
-echo ""
-echo "🔗 Đường link truy cập & điều khiển trực tiếp trên Web:"
-echo "👉 $TUNNEL_URL"
-echo ""
+echo "🎉 CLOUD PIXEL PHONE (RUST ENGINE) ĐÃ TRỰC TUYẾN!"
+echo "🔗 Link Web UGPhone: $TUNNEL_URL"
+echo "⚡ Giao thức Tunnel: $TUNNEL_PROTO"
 echo "============================================================"
 
-# Lưu URL vào file để các bước sau sử dụng
 echo "$TUNNEL_URL" > /tmp/cloud_phone_url.txt
 
-# Ghi chú trực quan vào GitHub Step Summary
 cat << EOF >> "$SUMMARY"
-# 📱 Điện Thoại Cloud Google Pixel 10 Pro
+# 📱 UGPixel Cloud Phone — Rust Ultra-Low-Latency Engine
 
-### 🌐 [BẤM VÀO ĐÂY ĐỂ ĐIỀU KHIỂN TRÊN TRÌNH DUYỆT]($TUNNEL_URL)
+### 🌐 [BẤM VÀO ĐÂY ĐỂ MỞ GIAO DIỆN WEB KIỂU UGPHONE]($TUNNEL_URL)
 > **Link truy cập:** \`$TUNNEL_URL\`
 
 ---
 
-### ✨ Thông Số Thiết Bị:
-- **Model:** Google Pixel 10 Pro (Flagship)
-- **Hệ điều hành:** Android 14.0 (API Level 34)
-- **Tăng tốc phần cứng:** KVM Hardware Virtualization (60 FPS mượt mà)
-- **Dịch vụ Google:** CH Play chính hãng & Google Play Services sẵn sàng
-- **Độ trễ truyền tải:** Dưới 80ms (H.264 WebRTC Stream)
-
-### 🎮 Hướng Dẫn Sử Dụng Nhanh:
-1. Mở đường link trên bất kỳ trình duyệt nào (Máy tính, iPhone, iPad, Android).
-2. Chuột tương ứng với ngón tay cảm ứng: bấm click để chạm, kéo giữ để vuốt/cuộn.
-3. Kéo thả bất kỳ file \`.apk\` nào từ máy tính vào giao diện web để cài đặt tự động.
-4. Bấm các phím Home, Back, Đa nhiệm, Nút nguồn ở thanh điều khiển bên cạnh.
+### ⚡ Thông Số Tối Ưu Độ Trễ Việt Nam:
+- **Backend:** Rust (Tokio + Axum) zero-copy binary WebSocket (\`TCP_NODELAY\` + Linux BBR)
+- **Video Stream:** Scrcpy v${SCRCPY_VERSION} H.264 60 FPS -> WebCodecs GPU 0-Buffer (tự động fallback Rust SIMD TurboJPEG)
+- **Điều khiển:** Gói nhị phân 9-byte gửi thẳng \`InputManager\` (<1ms), gom điểm chạm 12ms, hỗ trợ dán tiếng Việt có dấu Unicode
+- **Cloudflare Tunnel:** ${TUNNEL_PROTO} (không qua Nginx trung gian)
+- **Giao diện Web:** Phong cách **UGPhone Web** (thanh công cụ bên phải, Auto-Click AFK, APK Center, ADB Shell, biểu đồ Ping VN trực tiếp)
 EOF
 
-# Tự động cập nhật Website Homepage trên GitHub Repo & lưu vào nhánh live
 if [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
-    echo "Cập nhật link trực tiếp vào trang chủ Repo GitHub..."
     curl -s -X PATCH \
         -H "Authorization: token ${GITHUB_TOKEN}" \
         -H "Accept: application/vnd.github.v3+json" \
@@ -130,17 +142,15 @@ if [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
     git checkout --orphan live 2>/dev/null || true
     echo "$TUNNEL_URL" > url.txt
     git add url.txt
-    git commit -m "chore: live cloud phone at $TUNNEL_URL" || true
+    git commit -m "chore: live rust cloud phone at $TUNNEL_URL" || true
     git push -f origin live || true
     git checkout -f main || true
 fi
 
-# Gửi thông báo Telegram nếu có Secret
 if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
-    MSG="📱 *Google Pixel 10 Pro Cloud Phone Đã Sẵn Sàng\!*%0A%0A🌐 *Link điều khiển Web:*%0A$TUNNEL_URL%0A%0A⚡ _Android 14 · Google Play · KVM 60FPS_"
+    MSG="📱 *UGPixel Cloud Phone (Rust Engine) Đã Sẵn Sàng\!*%0A%0A🌐 *Link Web UGPhone:*%0A$TUNNEL_URL%0A%0A⚡ _Rust H\.264 60FPS · VN Low\-Latency · ${TUNNEL_PROTO}_"
     curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
         -d "chat_id=${TELEGRAM_CHAT_ID}" \
         -d "text=${MSG}" \
         -d "parse_mode=MarkdownV2" >/dev/null 2>&1 || true
-    echo "📲 Đã gửi thông báo link truy cập qua Telegram!"
 fi

@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="Hệ thống Cloud Android Phone viết bằng Rust siêu mượt, tối ưu độ trễ cực thấp cho IP Việt Nam với giao diện Web kiểu UGPhone.">
+  <title>UGPixel Cloud — Điện Thoại Đám Mây Rust Siêu Mượt (VN Tối Ưu)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="ug-app" id="ugApp">
+    <!-- ===================================================================
+         TOP WORKSPACE HEADER BAR (UGPHONE WEB CONSOLE STYLE)
+         =================================================================== -->
+    <header class="ug-topbar" id="ugTopbar">
+      <div class="topbar-left">
+        <button class="icon-btn" id="btnToggleSidebar" title="Ẩn / Hiện danh sách máy Cloud" aria-label="Bật tắt thanh bên">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+        </button>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v14h10V4H7zm4 16h2v1h-2v-1z"/></svg>
+          </div>
+          <div class="brand-copy">
+            <h1 class="brand-name">UGPixel Cloud</h1>
+            <span class="brand-sub">Rust Engine · VN Low-Latency</span>
+          </div>
+        </div>
+
+        <div class="device-chip" id="topDeviceChip">
+          <span class="live-dot" id="connDot"></span>
+          <span id="topDeviceName">Google Pixel 10 Pro</span>
+          <span class="chip-sep">·</span>
+          <span id="topAndroidVer">Android 14</span>
+        </div>
+      </div>
+
+      <!-- LIVE STREAM & VN NETWORK HUD -->
+      <div class="topbar-center" aria-label="Thông số mạng và luồng hình ảnh">
+        <div class="metric-pill" id="pingPill" title="Độ trễ hai chiều thực tế (RTT) qua WebSocket nhị phân">
+          <span class="signal-bars" id="signalBars">
+            <i></i><i></i><i></i><i></i>
+          </span>
+          <span class="metric-value mono" id="hudPing">-- ms</span>
+        </div>
+        <div class="metric-pill" title="Tốc độ khung hình hiển thị thực tế">
+          <span class="metric-label">FPS</span>
+          <span class="metric-value mono" id="hudFps">--</span>
+        </div>
+        <div class="metric-pill hide-md" title="Băng thông luồng hình ảnh hiện tại">
+          <span class="metric-label">BW</span>
+          <span class="metric-value mono" id="hudBitrate">-- Kbps</span>
+        </div>
+        <div class="metric-pill hide-lg" title="Bộ giải mã hình ảnh đang hoạt động">
+          <span class="metric-value" id="hudCodec">Đang kết nối...</span>
+        </div>
+      </div>
+
+      <!-- RIGHT CONTROLS -->
+      <div class="topbar-right">
+        <div class="quality-select-wrap">
+          <label for="qualitySelect" class="sr-only">Chất lượng hình ảnh</label>
+          <select id="qualitySelect" class="ug-select" title="Chọn cấu hình tối ưu cho mạng Việt Nam">
+            <option value="0">Siêu Mượt (VN Tối Ưu)</option>
+            <option value="1">HD 720p (Cân Bằng)</option>
+            <option value="2">FHD 1080p (Siêu Nét)</option>
+            <option value="3">Tiết Kiệm (4G / Cao Điểm)</option>
+          </select>
+        </div>
+
+        <button class="topbar-btn hide-sm" id="btnToggleBezel" title="Chuyển chế độ Viền máy / Tràn viền">
+          <svg viewBox="0 0 24 24"><path d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/></svg>
+          <span>Viền</span>
+        </button>
+
+        <button class="topbar-btn primary" id="btnFullscreen" title="Chế độ Toàn màn hình kiểu UGPhone">
+          <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+          <span class="hide-sm">Toàn màn</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================================================================
+         MAIN WORKSPACE BODY (LEFT SIDEBAR + PHONE STAGE + RIGHT UG DOCK)
+         =================================================================== -->
+    <div class="ug-workspace">
+      <!-- LEFT SIDEBAR: CLOUD INSTANCES + VN OPTIMIZER + APP CENTER -->
+      <aside class="ug-sidebar" id="ugSidebar">
+        <!-- ACTIVE CLOUD PHONE CARD -->
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Thiết Bị Cloud 24/7</h2>
+            <span class="status-tag online" id="sidebarStatusTag">TRỰC TUYẾN</span>
+          </div>
+
+          <div class="cloud-card active">
+            <div class="cloud-card-top">
+              <div>
+                <div class="cloud-card-title" id="cardDeviceModel">Google Pixel 10 Pro</div>
+                <div class="cloud-card-meta" id="cardServerNode">VN-Edge · Cloudflare QUIC</div>
+              </div>
+              <div class="battery-badge mono" id="cardBattery">100%</div>
+            </div>
+
+            <div class="cloud-specs">
+              <div class="spec-item">
+                <span class="spec-k">Chế độ</span>
+                <span class="spec-v" id="cardModeBadge">Rust Engine</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-k">Thời gian</span>
+                <span class="spec-v mono" id="cardUptime">00:00:00</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-k">Ứng dụng</span>
+                <span class="spec-v truncate" id="cardCurrentApp">Pixel Launcher</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-k">Màn hình</span>
+                <span class="spec-v mono" id="cardResolution">1080×2400</span>
+              </div>
+            </div>
+
+            <div class="cloud-card-actions">
+              <button class="mini-btn" id="btnCardResetVideo" title="Yêu cầu nạp lại khung hình chính IDR ngay lập tức">
+                Nạp lại hình
+              </button>
+              <button class="mini-btn" id="btnCardReconnect" title="Kết nối lại kênh WebSocket nhị phân">
+                Kết nối lại
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- VN LATENCY & ROUTE OPTIMIZER -->
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Tối Ưu Đường Truyền VN</h2>
+            <span class="mono dim-text" id="vnEdgePop">POP: --</span>
+          </div>
+
+          <div class="latency-box">
+            <canvas id="pingChart" width="232" height="56" aria-label="Biểu đồ độ trễ Ping"></canvas>
+            <div class="latency-stats">
+              <div>
+                <span class="stat-k">Ping TB</span>
+                <strong class="mono" id="statAvgPing">-- ms</strong>
+              </div>
+              <div>
+                <span class="stat-k">Jitter</span>
+                <strong class="mono" id="statJitter">-- ms</strong>
+              </div>
+              <div>
+                <span class="stat-k">Encode</span>
+                <strong class="mono" id="statEncode">-- ms</strong>
+              </div>
+            </div>
+            <div class="route-note" id="routeAdvice">
+              Kênh nhị phân TCP_NODELAY + gom điểm chạm 12ms đang bật.
+            </div>
+          </div>
+        </section>
+
+        <!-- QUICK APP CENTER (UGPHONE GAME & TOOL CENTER) -->
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Cửa Hàng & Mở Nhanh</h2>
+          </div>
+          <div class="app-grid">
+            <button class="app-tile" data-app="chplay">
+              <span class="app-ico ico-play">
+                <svg viewBox="0 0 24 24"><path d="M4 3.5v17l15-8.5L4 3.5z"/></svg>
+              </span>
+              <span>CH Play</span>
+            </button>
+            <button class="app-tile" data-app="chrome">
+              <span class="app-ico ico-chrome">
+                <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 6a4 4 0 1 1-4 4 4 4 0 0 1 4-4z"/></svg>
+              </span>
+              <span>Chrome</span>
+            </button>
+            <button class="app-tile" data-app="youtube">
+              <span class="app-ico ico-yt">
+                <svg viewBox="0 0 24 24"><path d="M10 15l5.2-3L10 9v6zm11.6-7.8c.2.8.4 2.1.4 4.8s-.2 4-.4 4.8a2.8 2.8 0 0 1-2 2C17.8 19.2 12 19.2 12 19.2s-5.8 0-7.6-.4a2.8 2.8 0 0 1-2-2C2.2 16 2 14.7 2 12s.2-4 .4-4.8a2.8 2.8 0 0 1 2-2C6.2 4.8 12 4.8 12 4.8s5.8 0 7.6.4a2.8 2.8 0 0 1 2 2z"/></svg>
+              </span>
+              <span>YouTube</span>
+            </button>
+            <button class="app-tile" data-app="roblox">
+              <span class="app-ico ico-game">
+                <svg viewBox="0 0 24 24"><path d="M7.2 2.4 21.6 6.2 16.8 21.6 2.4 17.8 7.2 2.4zm3.5 7.4-.9 3.4 3.4.9.9-3.4-3.4-.9z"/></svg>
+              </span>
+              <span>Roblox</span>
+            </button>
+            <button class="app-tile" data-app="settings">
+              <span class="app-ico ico-sys">
+                <svg viewBox="0 0 24 24"><path d="M19.1 12.9c.05-.3.08-.6.08-.9s-.03-.6-.08-.9l2-1.6a.5.5 0 0 0 .1-.6l-1.9-3.3a.5.5 0 0 0-.6-.2l-2.4 1a7 7 0 0 0-1.6-.9l-.4-2.5a.5.5 0 0 0-.5-.4h-3.8a.5.5 0 0 0-.5.4l-.4 2.5a7 7 0 0 0-1.6.9l-2.4-1a.5.5 0 0 0-.6.2L2.7 8.9a.5.5 0 0 0 .1.6l2 1.6a7 7 0 0 0 0 1.8l-2 1.6a.5.5 0 0 0-.1.6l1.9 3.3a.5.5 0 0 0 .6.2l2.4-1c.5.4 1 .7 1.6.9l.4 2.5a.5.5 0 0 0 .5.4h3.8a.5.5 0 0 0 .5-.4l.4-2.5c.6-.2 1.1-.5 1.6-.9l2.4 1a.5.5 0 0 0 .6-.2l1.9-3.3a.5.5 0 0 0-.1-.6l-2-1.6zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>
+              </span>
+              <span>Cài đặt</span>
+            </button>
+            <button class="app-tile" data-app="files">
+              <span class="app-ico ico-files">
+                <svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>
+              </span>
+              <span>Tệp & APK</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- KEYBOARD & GESTURE HINT -->
+        <section class="panel-section compact-tip">
+          <div class="tip-row"><strong>Cuộn chuột:</strong> Lướt trang siêu mượt</div>
+          <div class="tip-row"><strong>Ctrl + Kéo:</strong> Phóng to / thu nhỏ đa điểm</div>
+          <div class="tip-row"><strong>Kéo file .APK:</strong> Thả vào màn hình để cài</div>
+        </section>
+      </aside>
+
+      <!-- CENTER STAGE: PHONE CANVAS + BOTTOM NAV BAR + RIGHT UGPHONE DOCK -->
+      <main class="ug-stage" id="ugStage">
+        <div class="phone-cluster" id="phoneCluster">
+          <div class="phone-column">
+            <!-- PHONE VIEWPORT FRAME -->
+            <div class="phone-frame with-bezel" id="phoneFrame">
+              <canvas id="phoneCanvas" width="540" height="1200" tabindex="0" aria-label="Màn hình điện thoại Cloud Pixel 10 Pro"></canvas>
+
+              <!-- OVERLAY FOR OPTIMISTIC TOUCH & AUTO-CLICKER TARGET -->
+              <div class="canvas-overlay" id="canvasOverlay">
+                <div class="autoclick-marker" id="autoClickMarker" hidden>
+                  <span class="marker-ring"></span>
+                  <span class="marker-tag">AUTO</span>
+                </div>
+              </div>
+
+              <!-- DEMO BANNER (ONLY SHOWN IN VIRTUAL SIMULATOR MODE) -->
+              <div class="demo-ribbon" id="demoRibbon" hidden>
+                <span>Chế độ Giả Lập 60 FPS (Chưa gắn ADB)</span>
+              </div>
+
+              <!-- APK DRAG & DROP OVERLAY -->
+              <div class="drop-overlay" id="dropOverlay">
+                <div class="drop-box">
+                  <svg viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.99 5.99 0 0 0 0 14c0 3.31 2.69 6 6 6h13a5 5 0 0 0 .35-9.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+                  <p>Thả file <strong>.APK</strong> vào đây để cài tự động</p>
+                </div>
+              </div>
+
+              <!-- RECONNECTING OVERLAY -->
+              <div class="connecting-overlay" id="connectingOverlay">
+                <div class="spinner"></div>
+                <p id="connectingText">Đang kết nối luồng siêu tốc Rust...</p>
+              </div>
+            </div>
+
+            <!-- BOTTOM ANDROID NAVIGATION BAR (UGPHONE STYLE) -->
+            <nav class="phone-navbar" id="phoneNavbar" aria-label="Phím điều hướng Android">
+              <button class="nav-key" data-action="1" title="Quay lại (Esc)">
+                <svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+                <span>Quay lại</span>
+              </button>
+              <button class="nav-key" data-action="2" title="Màn hình chính">
+                <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                <span>Home</span>
+              </button>
+              <button class="nav-key" data-action="3" title="Ứng dụng gần đây">
+                <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4V4zm2 2v12h12V6H6z"/></svg>
+                <span>Đa nhiệm</span>
+              </button>
+              <button class="nav-key" data-action="4" title="Mở thanh thông báo">
+                <svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>
+                <span>Thông báo</span>
+              </button>
+            </nav>
+          </div>
+
+          <!-- RIGHT DOCKED UGPHONE VERTICAL TOOL STRIP -->
+          <aside class="ug-dock" id="ugDock" aria-label="Thanh công cụ điều khiển nhanh UGPhone">
+            <button class="dock-btn" data-action="7" title="Xoay màn hình Dọc / Ngang">
+              <svg viewBox="0 0 24 24"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zm-6.25-.77c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36z"/></svg>
+              <span>Xoay</span>
+            </button>
+
+            <button class="dock-btn" data-action="9" title="Tăng âm lượng">
+              <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+              <span>Âm +</span>
+            </button>
+
+            <button class="dock-btn" data-action="10" title="Giảm âm lượng">
+              <svg viewBox="0 0 24 24"><path d="M7 9v6h4l5 5V4l-5 5H7zm11.5 3A4.5 4.5 0 0 0 16 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg>
+              <span>Âm -</span>
+            </button>
+
+            <div class="dock-sep"></div>
+
+            <button class="dock-btn" id="btnOpenText" title="Gửi văn bản tiếng Việt / Dán Clipboard">
+              <svg viewBox="0 0 24 24"><path d="M2.5 4v3h5v12h3V7h5V4h-13zm19 5h-9v3h3v7h3v-7h3V9z"/></svg>
+              <span>Chữ VN</span>
+            </button>
+
+            <button class="dock-btn" id="btnOpenApk" title="Cài đặt APK từ máy tính hoặc Link">
+              <svg viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.99 5.99 0 0 0 0 14c0 3.31 2.69 6 6 6h13a5 5 0 0 0 .35-9.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+              <span>APK</span>
+            </button>
+
+            <button class="dock-btn" id="btnScreenshot" title="Chụp ảnh màn hình PNG HD">
+              <svg viewBox="0 0 24 24"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+              <span>Chụp</span>
+            </button>
+
+            <button class="dock-btn" id="btnOpenAutoClick" title="Auto-Click AFK treo game kiểu UGPhone">
+              <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 7a2 2 0 1 1 2-2 2 2 0 0 1-2 2z"/></svg>
+              <span>Auto</span>
+            </button>
+
+            <button class="dock-btn" id="btnOpenShell" title="Bảng lệnh ADB Shell">
+              <svg viewBox="0 0 24 24"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM7.5 15.5 6 14l3-3-3-3 1.5-1.5L12 11l-4.5 4.5zm10.5.5h-6v-2h6v2z"/></svg>
+              <span>Shell</span>
+            </button>
+
+            <div class="dock-sep"></div>
+
+            <button class="dock-btn" data-action="11" title="Làm mới luồng video / Fix Lag tức thì">
+              <svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+              <span>Fix Lag</span>
+            </button>
+
+            <button class="dock-btn danger" data-action="8" title="Nút nguồn / Đánh thức màn hình">
+              <svg viewBox="0 0 24 24"><path d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A7.92 7.92 0 0 1 20 12a8 8 0 1 1-16 0c0-2.59 1.23-4.9 3.14-6.38L5.72 4.2A9.97 9.97 0 0 0 2 12a10 10 0 0 0 20 0c0-3.16-1.43-5.99-3.72-7.83h-.45z"/></svg>
+              <span>Nguồn</span>
+            </button>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       FLOATING ASSISTIVE BALL (HIỆN Ở CHẾ ĐỘ TOÀN MÀN HÌNH / ĐIỆN THOẠI)
+       ===================================================================== -->
+  <button class="ug-bubble" id="ugBubble" title="Thanh công cụ nổi UGPhone" aria-label="Mở menu nhanh">
+    <svg viewBox="0 0 24 24"><path d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"/></svg>
+  </button>
+
+  <div class="modal-backdrop" id="modalBackdrop"></div>
+
+  <!-- FLOATING QUICK PANEL (MOBILE / FULLSCREEN) -->
+  <div class="ug-modal quick-menu" id="quickMenuModal" role="dialog" aria-label="Menu nhanh UGPhone">
+    <div class="modal-head">
+      <h3>Điều Khiển Nhanh</h3>
+      <button class="close-x" data-close="quickMenuModal">✕</button>
+    </div>
+    <div class="quick-grid">
+      <button class="q-btn" data-action="1">Quay lại</button>
+      <button class="q-btn" data-action="2">Trang chủ</button>
+      <button class="q-btn" data-action="3">Đa nhiệm</button>
+      <button class="q-btn" data-action="7">Xoay màn</button>
+      <button class="q-btn" id="qOpenText">Gửi chữ VN</button>
+      <button class="q-btn" id="qOpenApk">Cài APK</button>
+      <button class="q-btn" id="qOpenAuto">Auto-Click</button>
+      <button class="q-btn" id="qExitFull">Thoát Full</button>
+    </div>
+  </div>
+
+  <!-- MODAL 1: VIETNAMESE UTF-8 TEXT & CLIPBOARD -->
+  <div class="ug-modal" id="textModal" role="dialog" aria-label="Nhập văn bản tiếng Việt">
+    <div class="modal-head">
+      <h3>Nhập Văn Bản Tiếng Việt / Clipboard</h3>
+      <button class="close-x" data-close="textModal">✕</button>
+    </div>
+    <p class="modal-desc">Hỗ trợ đầy đủ tiếng Việt có dấu Unicode qua Scrcpy Clipboard Paste siêu tốc.</p>
+    <textarea id="vnTextInput" class="ug-textarea" rows="3" placeholder="Nhập nội dung cần dán vào ô nhập liệu trên điện thoại..."></textarea>
+    <div class="modal-foot">
+      <button class="btn-sec" id="btnCopyOnly">Chỉ lưu Clipboard</button>
+      <button class="btn-pri" id="btnSendPaste">Dán Ngay Lên Máy</button>
+    </div>
+  </div>
+
+  <!-- MODAL 2: APK CENTER (UPLOAD + URL INSTALL) -->
+  <div class="ug-modal" id="apkModal" role="dialog" aria-label="Trung tâm cài đặt APK">
+    <div class="modal-head">
+      <h3>Trung Tâm Cài Đặt APK</h3>
+      <button class="close-x" data-close="apkModal">✕</button>
+    </div>
+    <div class="apk-section">
+      <label class="field-label">Cách 1: Tải file .APK từ máy tính</label>
+      <input type="file" id="apkFileInput" accept=".apk" hidden>
+      <button class="btn-pri full-w" id="btnPickApk">Chọn file .APK để cài đặt</button>
+    </div>
+    <div class="apk-divider"><span>HOẶC</span></div>
+    <div class="apk-section">
+      <label class="field-label" for="apkUrlInput">Cách 2: Cài trực tiếp từ đường dẫn URL</label>
+      <div class="inline-row">
+        <input type="url" id="apkUrlInput" class="ug-input" placeholder="https://example.com/app.apk">
+        <button class="btn-sec" id="btnInstallApkUrl">Cài URL</button>
+      </div>
+    </div>
+    <div class="apk-progress" id="apkProgress" hidden>
+      <div class="progress-track"><div class="progress-bar" id="apkProgressBar"></div></div>
+      <span class="mono" id="apkProgressText">Đang tải lên...</span>
+    </div>
+  </div>
+
+  <!-- MODAL 3: UGPHONE AUTO-CLICKER AFK -->
+  <div class="ug-modal" id="autoClickModal" role="dialog" aria-label="Auto Clicker treo máy AFK">
+    <div class="modal-head">
+      <h3>Auto-Click AFK (Kiểu UGPhone)</h3>
+      <button class="close-x" data-close="autoClickModal">✕</button>
+    </div>
+    <p class="modal-desc">Tự động chạm lặp tại điểm đã chọn trực tiếp qua WebSocket nhị phân (&lt;1ms).</p>
+    <div class="form-grid">
+      <div>
+        <label class="field-label" for="autoIntervalInput">Chu kỳ chạm (ms)</label>
+        <input type="number" id="autoIntervalInput" class="ug-input mono" value="1000" min="100" max="60000" step="100">
+      </div>
+      <div>
+        <label class="field-label">Tọa độ mục tiêu</label>
+        <div class="coord-readout mono" id="autoCoordReadout">Chưa chọn</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-sec" id="btnPickTarget">Chọn Điểm Trên Màn</button>
+      <button class="btn-pri" id="btnToggleAutoClick">Bắt Đầu Auto</button>
+    </div>
+  </div>
+
+  <!-- MODAL 4: ADB SHELL CONSOLE -->
+  <div class="ug-modal wide-modal" id="shellModal" role="dialog" aria-label="Bảng lệnh ADB Shell">
+    <div class="modal-head">
+      <h3>ADB Shell Console</h3>
+      <button class="close-x" data-close="shellModal">✕</button>
+    </div>
+    <pre class="shell-output mono" id="shellOutput"># Sẵn sàng nhận lệnh ADB shell (ví dụ: getprop ro.product.model, wm size, pm list packages -3)</pre>
+    <div class="inline-row">
+      <input type="text" id="shellInput" class="ug-input mono" placeholder="Nhập lệnh shell và bấm Enter...">
+      <button class="btn-pri" id="btnRunShell">Chạy</button>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div class="ug-toast" id="ugToast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
