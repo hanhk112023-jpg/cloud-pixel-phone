@@ -16,6 +16,7 @@ use crate::adb::AdbClient;
 
 pub const XRAY_HTTP_PORT: u16 = 10809;
 pub const XRAY_SOCKS_PORT: u16 = 10808;
+pub const XRAY_TPROXY_PORT: u16 = 12345;
 const XRAY_CONFIG_PATH: &str = "/tmp/ug_xray_config.json";
 
 #[derive(Debug, Clone, Serialize)]
@@ -60,12 +61,13 @@ impl XrayManager {
         false
     }
 
-    /// Dừng Xray-Core và gỡ proxy trên Android
+    /// Dừng Xray-Core, gỡ transparent iptables & gỡ proxy trên Android
     pub async fn stop(&self, adb: &AdbClient) {
         if let Some(mut c) = self.child.lock().await.take() {
             let _ = c.kill().await;
         }
         *self.active_profile.lock().await = None;
+        clear_redroid_transparent_proxy().await;
 
         if adb.is_device_ready().await {
             let _ = adb
@@ -108,7 +110,7 @@ impl XrayManager {
         *self.child.lock().await = Some(child);
         *self.active_profile.lock().await = Some(profile.clone());
 
-        // Chờ cổng 10809 sẵn sàng (tối đa 2 giây)
+        // Chờ cổng 10809 & 12345 sẵn sàng (tối đa 2 giây)
         for _ in 0..20 {
             if tokio::net::TcpStream::connect(("127.0.0.1", XRAY_HTTP_PORT))
                 .await
@@ -119,11 +121,28 @@ impl XrayManager {
             sleep(Duration::from_millis(100)).await;
         }
 
-        // Tự động chọn đường kết nối trực tiếp tốt nhất từ Android ra host Xray (0.0.0.0:10809):
-        // 1. Gateway mặc định trong Redroid Docker container (ví dụ 172.17.0.1)
-        // 2. Gateway QEMU SLIRP trên Android Emulator (10.0.2.2)
-        // 3. Fallback `adb reverse tcp:10809 tcp:10809` (127.0.0.1)
         if adb.is_device_ready().await {
+            // CÁCH 1 (TỐT NHẤT CHO REDROID): Transparent Proxy tầng nhân Linux (iptables REDIRECT -> dokodemo-door:12345)
+            // -> 100% mọi app (kể cả app bỏ qua/chặn http_proxy như 789Live, game Unity, raw TCP) đều đi qua IP VMess vô hình!
+            let is_docker_redroid = matches!(
+                adb.run(&["shell", "ip addr show eth0 | grep -q '172\\.'"], 3)
+                    .await,
+                Ok((true, _, _))
+            );
+
+            if is_docker_redroid && setup_redroid_transparent_proxy(&profile.address).await {
+                // Xóa sạch global http_proxy để app chống proxy (anti-proxy/OBS_SEC) không phát hiện!
+                let _ = adb
+                    .run(&["shell", "settings", "put", "global", "http_proxy", ":0"], 4)
+                    .await;
+                info!(
+                    "Đã bật Transparent Kernel Proxy (iptables -> Xray :{}) cho toàn bộ Redroid Android (vượt 100% anti-proxy)!",
+                    XRAY_TPROXY_PORT
+                );
+                return Ok(profile);
+            }
+
+            // CÁCH 2 (Fallback cho Android Emulator / máy không có quyền iptables): gắn HTTP Proxy trực tiếp
             let mut candidates: Vec<String> = Vec::new();
             if let Ok((true, gw_out, _)) = adb
                 .run(
@@ -337,6 +356,20 @@ pub fn build_xray_config(p: &VmessProfile) -> Value {
                 "port": XRAY_SOCKS_PORT,
                 "protocol": "socks",
                 "settings": { "udp": true }
+            },
+            {
+                "tag": "tproxy-in",
+                "listen": "0.0.0.0",
+                "port": XRAY_TPROXY_PORT,
+                "protocol": "dokodemo-door",
+                "settings": {
+                    "network": "tcp,udp",
+                    "followRedirect": true
+                },
+                "sniffing": {
+                    "enabled": true,
+                    "destOverride": ["http", "tls", "quic"]
+                }
             }
         ],
         "outbounds": [
@@ -362,6 +395,76 @@ pub fn build_xray_config(p: &VmessProfile) -> Value {
             }
         ]
     })
+}
+
+/// Chuyển hướng trong suốt 100% lưu lượng TCP từ container Redroid (172.17.0.0/16) vào Xray dokodemo-door:12345
+async fn setup_redroid_transparent_proxy(vmess_host: &str) -> bool {
+    let safe_host: String = vmess_host
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+        .collect();
+
+    let script = format!(
+        r#"
+set -e
+IPT="iptables"
+command -v iptables >/dev/null 2>&1 || exit 1
+$IPT -t nat -N UG_XRAY 2>/dev/null || $IPT -t nat -F UG_XRAY
+for net in 0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
+  $IPT -t nat -A UG_XRAY -d "$net" -j RETURN
+done
+VMESS_IP="{host}"
+if ! echo "$VMESS_IP" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+  VMESS_IP=$(getent ahostsv4 "{host}" 2>/dev/null | awk '{{print $1; exit}}' || true)
+fi
+if [ -n "$VMESS_IP" ]; then
+  $IPT -t nat -A UG_XRAY -d "${{VMESS_IP}}/32" -j RETURN
+fi
+$IPT -t nat -A UG_XRAY -p tcp -j REDIRECT --to-ports {port}
+while $IPT -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
+$IPT -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY
+$IPT -C INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || \
+  $IPT -I INPUT 1 -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT
+"#,
+        host = safe_host,
+        port = XRAY_TPROXY_PORT
+    );
+
+    let ok = run_privileged_sh(&script).await;
+    if !ok {
+        warn!("Không thể cài iptables transparent proxy (thiếu quyền root/sudo) — sẽ dùng HTTP Proxy fallback");
+    }
+    ok
+}
+
+async fn clear_redroid_transparent_proxy() {
+    let script = format!(
+        r#"
+command -v iptables >/dev/null 2>&1 || exit 0
+while iptables -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
+iptables -t nat -F UG_XRAY 2>/dev/null || true
+iptables -t nat -X UG_XRAY 2>/dev/null || true
+iptables -D INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || true
+"#,
+        port = XRAY_TPROXY_PORT
+    );
+    let _ = run_privileged_sh(&script).await;
+}
+
+async fn run_privileged_sh(script: &str) -> bool {
+    let is_root = matches!(
+        Command::new("id").arg("-u").output().await,
+        Ok(o) if String::from_utf8_lossy(&o.stdout).trim() == "0"
+    );
+    let status = if is_root {
+        Command::new("sh").args(["-c", script]).status().await
+    } else {
+        Command::new("sudo")
+            .args(["-n", "sh", "-c", script])
+            .status()
+            .await
+    };
+    matches!(status, Ok(s) if s.success())
 }
 
 async fn ensure_xray_binary() -> Result<String> {

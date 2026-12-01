@@ -14,7 +14,7 @@ permissions:
 jobs:
   build-ipa:
     name: 🍎 Biên dịch UGPixelCloud.ipa (ARM64 iOS 15+)
-    runs-on: macos-latest
+    runs-on: macos-15
 
     steps:
       - name: 📥 Tải mã nguồn
