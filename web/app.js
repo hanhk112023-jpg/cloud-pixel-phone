@@ -136,6 +136,10 @@
   // =========================================================================
   // WEBSOCKET CONNECTION (SINGLE MULTIPLEXED BINARY CHANNEL)
   // =========================================================================
+  let reconnectAttempts = 0;
+  let liveCheckInFlight = false;
+  const LIVE_URL_FEED = 'https://raw.githubusercontent.com/hanhk112023-jpg/cloud-pixel-phone/live/url.txt';
+
   function connectWs() {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
@@ -148,12 +152,15 @@
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${location.host}/ws/stream`;
     connectingOverlay.classList.remove('hidden');
-    connectingText.textContent = 'Đang kết nối luồng siêu tốc Rust...';
+    connectingText.textContent = reconnectAttempts > 2
+      ? 'Đang dò phiên 24/7 mới & tự động nối lại...'
+      : 'Đang kết nối luồng siêu tốc Rust...';
 
     ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
 
     ws.onopen = () => {
+      reconnectAttempts = 0;
       connDot.className = 'live-dot connected';
       connectingText.textContent = 'Đã mở kênh nhị phân · Đang nhận khung hình...';
       sendPing();
@@ -172,14 +179,44 @@
     ws.onclose = () => {
       connDot.className = 'live-dot error';
       if (pingTimer) clearInterval(pingTimer);
+      reconnectAttempts++;
       connectingOverlay.classList.remove('hidden');
-      connectingText.textContent = 'Mất kết nối — đang tự động kết nối lại sau 1.2s...';
-      reconnectTimer = setTimeout(connectWs, 1200);
+
+      // Nếu đang dùng Cloudflare Quick Tunnel & phiên cũ vừa kết thúc -> tự động nhảy sang link 24/7 mới!
+      if (location.hostname.endsWith('.trycloudflare.com') && reconnectAttempts >= 3) {
+        connectingText.textContent = 'Phiên vừa chuyển tiếp 24/7 — đang tự động nối sang link mới...';
+        checkNext247Session();
+        reconnectTimer = setTimeout(connectWs, 5000);
+      } else {
+        connectingText.textContent = 'Mất kết nối — đang tự động kết nối lại sau 1.2s...';
+        reconnectTimer = setTimeout(connectWs, 1200);
+      }
     };
 
     ws.onerror = () => {
       connDot.className = 'live-dot error';
     };
+  }
+
+  async function checkNext247Session() {
+    if (liveCheckInFlight) return;
+    liveCheckInFlight = true;
+    try {
+      const resp = await fetch(`${LIVE_URL_FEED}?t=${Date.now()}`, { cache: 'no-store' });
+      if (resp.ok) {
+        const nextUrl = (await resp.text()).trim();
+        if (nextUrl.startsWith('https://') && !nextUrl.startsWith(location.origin)) {
+          const pingResp = await fetch(`${nextUrl}/api/ping`, { cache: 'no-store' }).catch(() => null);
+          if (pingResp && pingResp.ok) {
+            showToast('Phiên 24/7 mới đã sẵn sàng — đang tự chuyển kết nối...');
+            location.replace(nextUrl + location.search);
+          }
+        }
+      }
+    } catch (_) {
+    } finally {
+      liveCheckInFlight = false;
+    }
   }
 
   function wsSendBinary(buf) {

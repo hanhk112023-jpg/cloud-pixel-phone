@@ -1,6 +1,9 @@
-name: UGPixel Cloud Phone (Debian 12 + Rust · Turbo Boot)
+name: UGPixel Cloud Phone (Debian 12 · 24/7 Auto-Relay)
 
 on:
+  # Tự động chạy luân phiên 24/7 mỗi 5 tiếng (tắt tạm bằng Repo Variable AUTO_24_7=false)
+  schedule:
+    - cron: '0 */5 * * *'
   workflow_dispatch:
     inputs:
       android_version:
@@ -10,7 +13,7 @@ on:
         type: choice
         options:
           - '34' # Android 14.0
-          - '33' # Android 13.0 (Nhẹ hơn một chút)
+          - '33' # Android 13.0
           - '31' # Android 12.0 (Boot nhanh nhất)
       android_image:
         description: 'Bản ROM Android (google_apis boot nhanh hơn ~35%, playstore có sẵn CH Play)'
@@ -30,9 +33,14 @@ on:
           - 'Google Pixel 9 Pro'
           - 'Google Pixel 8 Pro'
       duration_minutes:
-        description: 'Thời gian duy trì máy (Phút, tối đa 340)'
+        description: 'Thời lượng mỗi phiên trước khi tự chuyển tiếp (Phút, khuyên dùng 290-320)'
         required: true
-        default: '300'
+        default: '290'
+      enable_24_7:
+        description: 'Bật tự động chuyển tiếp chạy liên tục 24/7'
+        required: true
+        default: true
+        type: boolean
       auto_restore_backup:
         description: 'Tự động khôi phục dữ liệu sao lưu từ phiên trước'
         required: true
@@ -43,27 +51,31 @@ on:
         required: false
         default: ''
 
+# KHÔNG hủy phiên đang chạy để đảm bảo phiên cũ kịp sao lưu xong rồi phiên 24/7 kế tiếp mới tiếp quản!
 concurrency:
-  group: cloud-pixel-${{ github.ref }}
-  cancel-in-progress: true
+  group: cloud-pixel-24-7
+  cancel-in-progress: false
 
 jobs:
   launch-phone:
-    name: ⚡ UGPixel Cloud Phone (Debian 12 Slim · Turbo Boot)
+    name: ⚡ UGPixel Cloud Phone 24/7 (Debian 12 Slim · Turbo Boot)
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.AUTO_24_7 != 'false' }}
     runs-on: ubuntu-latest
     container:
-      # Dùng debian:bookworm-slim (~28MB, pull chỉ 3s thay vì 60s của rust:1-bookworm 1.6GB!)
       image: debian:bookworm-slim
-      # Gắn thẳng KVM + Android SDK có sẵn từ host (0s tải adb/emulator/cmdline-tools!)
       options: --device /dev/kvm --privileged -v /usr/local/lib/android/sdk:/opt/host-android-sdk:ro
     timeout-minutes: 360
     permissions: write-all
 
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       DEVICE_MODEL: ${{ inputs.device_model || 'Google Pixel 10 Pro' }}
+      ANDROID_VERSION: ${{ inputs.android_version || '34' }}
+      ANDROID_IMAGE: ${{ inputs.android_image || 'google_apis_playstore' }}
+      DURATION_MINUTES: ${{ inputs.duration_minutes || '290' }}
       ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
       ANDROID_AVD_HOME: /opt/android-avd
@@ -94,10 +106,8 @@ jobs:
           chmod +x scripts/*.sh
           mkdir -p "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME" "$BACKUP_DIR" target/release
 
-          # 1. Cài runtime Debian 12 (kèm curl, git) + liên kết SDK từ host + tải song song cloudflared & scrcpy-server
-          bash scripts/setup-sdk.sh "${{ inputs.android_version || '34' }}" "${{ inputs.android_image || 'google_apis_playstore' }}"
+          bash scripts/setup-sdk.sh "$ANDROID_VERSION" "$ANDROID_IMAGE"
 
-          # 2. Tải binary Rust 4.1MB biên dịch sẵn từ Release `engine-latest` (không cần compile!)
           BIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/engine-latest/cloud-pixel-phone-linux-amd64"
           if curl -fsSL -H "Authorization: token ${GITHUB_TOKEN}" -o target/release/cloud-pixel-phone "$BIN_URL" 2>/dev/null; then
             chmod +x target/release/cloud-pixel-phone
@@ -114,30 +124,22 @@ jobs:
         run: |
           export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
 
-          # 1. Tạo hoặc tái sử dụng AVD ấm từ Cache
-          bash scripts/create-avd.sh "pixel10" "${{ inputs.android_version || '34' }}" "${{ inputs.android_image || 'google_apis_playstore' }}"
-
-          # 2. Mở ngay Rust Engine + Cloudflare QUIC Tunnel NGAY LẬP TỨC (có link Web trước khi Android boot xong!)
-          #    Rust Engine tự động chuyển sang màn hình Android thật trong <1s ngay khi boot xong!
+          bash scripts/create-avd.sh "pixel10" "$ANDROID_VERSION" "$ANDROID_IMAGE"
           bash scripts/tunnel.sh
-
-          # 3. Khởi động Android (8-15s nếu có Quick Boot Snapshot!)
           bash scripts/launch-emulator.sh "pixel10"
-
-          # 4. Tinh chỉnh props Pixel 10 Pro & khôi phục sao lưu (nếu bật)
           bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
+
           if [ "${{ inputs.auto_restore_backup != false }}" = "true" ]; then
             bash scripts/restore-data.sh || true
           fi
 
-          # 5. Duy trì phiên & tự động sao lưu định kỳ
-          bash scripts/keepalive.sh "${{ inputs.duration_minutes || '300' }}"
+          bash scripts/keepalive.sh "$DURATION_MINUTES"
 
-      - name: 💾 Tự động sao lưu dữ liệu cuối phiên (Luôn chạy)
+      - name: 💾 Tự động sao lưu dữ liệu cuối phiên (Luôn chạy trước khi chuyển tiếp 24/7)
         if: always()
         run: |
           export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
-          bash scripts/backup-data.sh "Auto Backup cuối phiên Debian Turbo" || true
+          bash scripts/backup-data.sh "Auto Backup 24/7 Handoff" || true
 
       - name: ☁️ Lưu bản sao lưu lên GitHub Actions Artifact (30 ngày)
         if: always()
@@ -147,3 +149,19 @@ jobs:
           path: /data/backups/*.tar.gz
           retention-days: 30
           if-no-files-found: ignore
+
+      - name: 🔁 Chuyển tiếp tức thì sang phiên 24/7 kế tiếp
+        if: always() && !cancelled() && (inputs.enable_24_7 != false) && (vars.AUTO_24_7 != 'false')
+        run: |
+          if [ -n "${PAT_TOKEN:-}" ]; then
+            echo "🔁 Đang kích hoạt ngay phiên 24/7 tiếp theo qua PAT_TOKEN (không cần chờ lịch cron)..."
+            curl -sf -X POST \
+              -H "Authorization: token ${PAT_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/cloud-phone.yml/dispatches" \
+              -d "{\"ref\":\"main\",\"inputs\":{\"android_version\":\"${ANDROID_VERSION}\",\"android_image\":\"${ANDROID_IMAGE}\",\"device_model\":\"${DEVICE_MODEL}\",\"duration_minutes\":\"${DURATION_MINUTES}\",\"enable_24_7\":\"true\",\"auto_restore_backup\":\"true\"}}" \
+              && echo "✅ Đã kích hoạt phiên 24/7 kế tiếp thành công!" \
+              || echo "⚠️ Không thể dispatch bằng PAT_TOKEN — lịch cron 5 giờ tự động sẽ tiếp quản."
+          else
+            echo "ℹ️ Đã bật chế độ 24/7 qua lịch cron mỗi 5 tiếng (thêm Secret PAT_TOKEN để chuyển tiếp tức thì <30 giây)."
+          fi
