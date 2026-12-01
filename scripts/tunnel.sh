@@ -76,6 +76,7 @@ fi
 
 start_tunnel() {
     local proto="$1"
+    local checks="${2:-20}"
     rm -f /tmp/cloudflared.log
     pkill -f "cloudflared tunnel" 2>/dev/null || true
     nohup /usr/local/bin/cloudflared tunnel \
@@ -86,20 +87,21 @@ start_tunnel() {
         > /tmp/cloudflared.log 2>&1 &
 
     local url=""
-    for _ in $(seq 1 20); do
+    for _ in $(seq 1 "$checks"); do
         url=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
         [ -n "$url" ] && break
-        sleep 1.5
+        sleep 1
     done
     echo "$url"
 }
 
-TUNNEL_URL=$(start_tunnel "quic")
+# Thử QUIC nhanh trong 7 giây (nếu runner chặn UDP sẽ chuyển ngay sang HTTP/2 chỉ mất 3 giây!)
+TUNNEL_URL=$(start_tunnel "quic" 7)
 TUNNEL_PROTO="QUIC (UDP/HTTP3)"
 
 if [ -z "$TUNNEL_URL" ]; then
-    echo "⚠️ UDP/QUIC bị chặn, tự động chuyển sang HTTP/2..."
-    TUNNEL_URL=$(start_tunnel "http2")
+    echo "ℹ️ Chuyển sang giao thức HTTP/2 siêu tốc..."
+    TUNNEL_URL=$(start_tunnel "http2" 25)
     TUNNEL_PROTO="HTTP/2"
 fi
 
@@ -118,7 +120,7 @@ echo "============================================================"
 echo "$TUNNEL_URL" > /tmp/cloud_phone_url.txt
 
 cat << EOF >> "$SUMMARY"
-# 📱 UGPixel Cloud Phone — Debian 12 + Rust Engine
+# 📱 UGPixel Cloud Phone — Debian 12 + Rust Engine (24/7)
 
 ### 🌐 [BẤM VÀO ĐÂY ĐỂ MỞ GIAO DIỆN WEB KIỂU UGPHONE]($TUNNEL_URL)
 > **Link truy cập:** \`$TUNNEL_URL\`
@@ -126,7 +128,7 @@ cat << EOF >> "$SUMMARY"
 ---
 
 ### ⚡ Thông Số Hệ Thống:
-- **Hệ điều hành máy chủ:** Debian GNU/Linux 12 (Bookworm)
+- **Hệ điều hành máy chủ:** Debian GNU/Linux 12 (Bookworm Slim)
 - **Backend:** Rust (Tokio + Axum) zero-copy binary WebSocket (\`TCP_NODELAY\` + BBR)
 - **Video Stream:** Scrcpy v${SCRCPY_VERSION} H.264 60 FPS -> WebCodecs GPU 0-Buffer (fallback Rust SIMD TurboJPEG)
 - **Sao lưu dữ liệu:** Tự động đồng bộ APK & \`/sdcard\` qua GitHub Release \`backup-latest\` + quản lý trực tiếp trên Web UI
@@ -134,6 +136,7 @@ cat << EOF >> "$SUMMARY"
 - **Ứng dụng iOS (.ipa):** Tải \`UGPixelCloud.ipa\` tại mục **Releases** (tự động lấy link mới nhất từ nhánh \`live\`)
 EOF
 
+# Cập nhật trang chủ Repo & nhánh `live/url.txt` hoàn toàn bằng GitHub REST API (không phụ thuộc .git cục bộ!)
 if [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
     curl -s -X PATCH \
         -H "Authorization: token ${GITHUB_TOKEN}" \
@@ -141,19 +144,37 @@ if [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
         "https://api.github.com/repos/${GITHUB_REPOSITORY}" \
         -d "{\"homepage\": \"$TUNNEL_URL\"}" > /dev/null 2>&1 || true
 
-    git config user.name "github-actions[bot]"
-    git config user.email "github-actions[bot]@users.noreply.github.com"
-    git branch -D live 2>/dev/null || true
-    git checkout --orphan live 2>/dev/null || true
-    echo "$TUNNEL_URL" > url.txt
-    git add url.txt
-    git commit -m "chore: live debian rust cloud phone at $TUNNEL_URL" || true
-    git push -f origin live || true
-    git checkout -f main || true
+    LIVE_B64=$(printf '%s\n' "$TUNNEL_URL" | base64 | tr -d '\n')
+    LIVE_SHA=$(curl -s -H "Authorization: token ${GITHUB_TOKEN}" \
+        "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/url.txt?ref=live" | \
+        grep -m1 '"sha":' | sed -E 's/.*"sha": *"([^"]+)".*/\1/' || true)
+
+    if [ -n "$LIVE_SHA" ]; then
+        curl -s -X PUT \
+            -H "Authorization: token ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/url.txt" \
+            -d "{\"message\":\"chore: live debian rust cloud phone at ${TUNNEL_URL}\",\"content\":\"${LIVE_B64}\",\"sha\":\"${LIVE_SHA}\",\"branch\":\"live\"}" \
+            >/dev/null 2>&1 && echo "✅ Đã cập nhật nhánh live/url.txt qua GitHub API!" || true
+    else
+        # Tạo nhánh live bằng thư mục git tạm trong /tmp nếu chưa tồn tại
+        (
+            TMP_LIVE="/tmp/ug_live_repo"
+            rm -rf "$TMP_LIVE" && mkdir -p "$TMP_LIVE" && cd "$TMP_LIVE"
+            git init -q
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git checkout -q --orphan live
+            printf '%s\n' "$TUNNEL_URL" > url.txt
+            git add url.txt
+            git commit -q -m "chore: live debian rust cloud phone at ${TUNNEL_URL}"
+            git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" live
+        ) >/dev/null 2>&1 || true
+    fi
 fi
 
 if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
-    MSG="📱 *UGPixel Cloud Phone \(Debian 12 \+ Rust\) Đã Sẵn Sàng\!*%0A%0A🌐 *Link Web UGPhone:*%0A$TUNNEL_URL%0A%0A⚡ _H\.264 60FPS · Auto Backup · ${TUNNEL_PROTO}_"
+    MSG="📱 *UGPixel Cloud Phone \(Debian 12 \+ Rust 24\/7\) Đã Sẵn Sàng\!*%0A%0A🌐 *Link Web UGPhone:*%0A$TUNNEL_URL%0A%0A⚡ _H\.264 60FPS · Auto Backup · ${TUNNEL_PROTO}_"
     curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
         -d "chat_id=${TELEGRAM_CHAT_ID}" \
         -d "text=${MSG}" \
