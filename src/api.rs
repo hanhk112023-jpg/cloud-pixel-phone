@@ -509,11 +509,12 @@ async fn api_install_url(
         );
     }
 
+    let dl_url = normalize_apk_download_url(url);
     let tmp_path = std::env::temp_dir().join(format!("cloud_phone_{}.apk", now_ms()));
     let dl = tokio::process::Command::new("curl")
         .args(["-fsSL", "-o"])
         .arg(&tmp_path)
-        .arg(url)
+        .arg(&dl_url)
         .status()
         .await;
 
@@ -973,6 +974,23 @@ async fn api_vmess_stop(State(state): State<Arc<AppState>>) -> Json<serde_json::
         "success": true,
         "message": "Đã tắt VMess và khôi phục IP gốc"
     }))
+}
+
+fn normalize_apk_download_url(raw: &str) -> String {
+    if let Some(idx) = raw.find("drive.google.com/file/d/") {
+        let rest = &raw[idx + "drive.google.com/file/d/".len()..];
+        let id: String = rest
+            .chars()
+            .take_while(|c| *c != '/' && *c != '?' && *c != '#')
+            .collect();
+        if !id.is_empty() {
+            return format!(
+                "https://drive.usercontent.google.com/download?id={}&export=download&confirm=t",
+                id
+            );
+        }
+    }
+    raw.to_string()
 }
 
 

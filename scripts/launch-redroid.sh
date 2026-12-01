@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# UGCloud Android 10 Turbo — Redroid AOSP Pure Container (Siêu Mượt, Không Pixel)
-# Chạy trực tiếp trên Linux Kernel (0% overhead QEMU VM), boot ~10s, hỗ trợ ARM!
+# UGCloud Redroid AOSP Pure Turbo (Không Google Pixel · Hỗ trợ ARM64/ARMv7 · Sẵn Chrome)
+# Chạy trực tiếp trên Linux Kernel (0% overhead QEMU VM), boot ~10s, mượt gấp 4x!
 # ==============================================================================
 set -euo pipefail
 
-REDROID_VER="${1:-10.0.0}"
+REDROID_VER="${1:-11.0.0}"
 DEVICE_MODEL="${2:-Redmi K30 Pro}"
 RESOLUTION="${3:-540x1200}"
 AUTO_INSTALL_APK="${4:-}"
+ENABLE_ARM="${ENABLE_ARM_TRANSLATION:-auto}"
 DATA_DIR="${REDROID_DATA_DIR:-/data/redroid-data}"
 CONTAINER_NAME="ugcloud-android"
 SUDO=""
 [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
 echo "============================================================"
-echo "⚡ [1/4] Chuẩn bị Kernel Binder & Docker cho Redroid Android ${REDROID_VER}"
+echo "⚡ [1/5] Chuẩn bị Kernel Binder, binfmt_misc & Docker (Redroid ${REDROID_VER})"
 echo "============================================================"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -23,7 +24,6 @@ if ! command -v docker >/dev/null 2>&1; then
     exit 10
 fi
 
-# Nạp module binder_linux (thử trực tiếp trước, nếu thiếu mới tải linux-modules-extra)
 ensure_binder() {
     if [ -e /dev/binder ] || [ -e /dev/binderfs/binder-control ] || grep -qw binder /proc/filesystems 2>/dev/null; then
         return 0
@@ -48,17 +48,16 @@ if ! ensure_binder; then
     exit 10
 fi
 
-# Nếu kernel hỗ trợ binderfs (Linux 5.x/6.x), mount sẵn /dev/binderfs
 if grep -qw binder /proc/filesystems 2>/dev/null && [ ! -e /dev/binderfs/binder-control ]; then
     $SUDO mkdir -p /dev/binderfs
     $SUDO mount -t binder binder /dev/binderfs 2>/dev/null || true
 fi
 
-# Thử nạp ashmem (không bắt buộc vì đã bật androidboot.use_memfd=true)
 $SUDO modprobe ashmem_linux 2>/dev/null || true
-echo "✅ Kernel Binder sẵn sàng (kernel $(uname -r))!"
+$SUDO modprobe binfmt_misc 2>/dev/null || true
+echo "✅ Kernel Binder + binfmt_misc sẵn sàng (kernel $(uname -r))!"
 
-# Parse độ phân giải + DPI tối ưu
+# Độ phân giải + DPI tối ưu
 case "$RESOLUTION" in
     720x1600)
         RES_W=720; RES_H=1600; RES_DPI=320 ;;
@@ -68,7 +67,7 @@ case "$RESOLUTION" in
         RES_W=540; RES_H=1200; RES_DPI=240 ;;
 esac
 
-# Hồ sơ thiết bị mượt không phải Google Pixel (không dấu cách để /init parse chuẩn)
+# Hồ sơ thiết bị mượt không phải Google Pixel
 case "$DEVICE_MODEL" in
     *"OnePlus"*)
         PROP_BRAND="OnePlus"; PROP_MFG="OnePlus"; PROP_DEVICE="OnePlus8Pro"; PROP_MODEL="IN2023"; PROP_NAME="OnePlus8Pro" ;;
@@ -80,7 +79,6 @@ case "$DEVICE_MODEL" in
         PROP_BRAND="Redmi"; PROP_MFG="Xiaomi"; PROP_DEVICE="lmi"; PROP_MODEL="Redmi_K30_Pro"; PROP_NAME="lmi" ;;
 esac
 
-# Phát hiện GPU phần cứng (nếu chạy trên VPS/Server có GPU thì tự bật host GPU)
 GPU_MODE="guest"
 GPU_DOCKER_ARGS=()
 if [ -e /dev/dri/renderD128 ]; then
@@ -91,17 +89,74 @@ else
     echo "⚡ Chế độ Redroid Native Container (0% QEMU overhead · ${RES_W}x${RES_H}@${RES_DPI}dpi · 60 FPS)"
 fi
 
-IMAGE="redroid/redroid:${REDROID_VER}-latest"
+BASE_IMAGE="redroid/redroid:${REDROID_VER}-latest"
+RUN_IMAGE="$BASE_IMAGE"
+USE_NDK=0
+
+if [ "$ENABLE_ARM" = "auto" ]; then
+    if [ "$REDROID_VER" = "11.0.0" ] || [ "$REDROID_VER" = "12.0.0" ]; then
+        USE_NDK=1
+    fi
+elif [ "$ENABLE_ARM" = "1" ] || [ "$ENABLE_ARM" = "true" ]; then
+    USE_NDK=1
+fi
 
 echo "============================================================"
-echo "📥 [2/4] Tải & Khởi chạy ROM AOSP thuần: ${IMAGE} (${DEVICE_MODEL})"
+echo "📥 [2/5] Tải ROM AOSP thuần ${BASE_IMAGE} & Tích hợp ARM64/ARMv7 (${DEVICE_MODEL})"
 echo "============================================================"
 $SUDO mkdir -p "$DATA_DIR"
 $SUDO docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+$SUDO docker pull "$BASE_IMAGE"
 
-$SUDO docker pull "$IMAGE"
+ARM_BOOT_ARGS=()
+if [ "$USE_NDK" -eq 1 ]; then
+    NDK_IMAGE="ugcloud-redroid:${REDROID_VER}-ndk"
+    if ! $SUDO docker image inspect "$NDK_IMAGE" >/dev/null 2>&1; then
+        echo "🧬 Đang tích hợp lớp dịch ARM64/ARMv7 (libndk_translation) vào Redroid ${REDROID_VER} (~10 giây)..."
+        TMP_NDK="/tmp/ug_libndk_build"
+        rm -rf "$TMP_NDK" && mkdir -p "$TMP_NDK/system"
+        NDK_ZIP="$TMP_NDK/libndk.zip"
+        NDK_URL="https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt/archive/9324a8914b649b885dad6f2bfd14a67e5d1520bf.zip"
+        if curl -fsSL -o "$NDK_ZIP" "$NDK_URL"; then
+            unzip -q "$NDK_ZIP" -d "$TMP_NDK/extract"
+            cp -a "$TMP_NDK/extract/"*/prebuilts/* "$TMP_NDK/system/"
+            chmod -R a+rX "$TMP_NDK/system"
+            chmod 0644 "$TMP_NDK/system/etc/init/"*.rc 2>/dev/null || true
+            chmod 0644 "$TMP_NDK/system/etc/binfmt_misc/"* 2>/dev/null || true
+            cat << EOF > "$TMP_NDK/Dockerfile"
+FROM ${BASE_IMAGE}
+COPY --chown=0:0 system/ /system/
+EOF
+            if $SUDO docker build -q -t "$NDK_IMAGE" "$TMP_NDK"; then
+                RUN_IMAGE="$NDK_IMAGE"
+                echo "✅ Đã đóng gói ROM ${NDK_IMAGE} hỗ trợ 100% app ARM64 & ARMv7!"
+            else
+                echo "⚠️ Build layer libndk thất bại — chạy tiếp bằng image gốc."
+                USE_NDK=0
+            fi
+        else
+            echo "⚠️ Không tải được libndk_translation — chạy tiếp bằng image gốc."
+            USE_NDK=0
+        fi
+        rm -rf "$TMP_NDK"
+    else
+        RUN_IMAGE="$NDK_IMAGE"
+    fi
+fi
 
-# Gắn binderfs nếu có trên host
+if [ "$USE_NDK" -eq 1 ]; then
+    ARM_BOOT_ARGS+=(
+        "ro.product.cpu.abilist=x86_64,arm64-v8a,x86,armeabi-v7a,armeabi"
+        "ro.product.cpu.abilist64=x86_64,arm64-v8a"
+        "ro.product.cpu.abilist32=x86,armeabi-v7a,armeabi"
+        "ro.dalvik.vm.isa.arm=x86"
+        "ro.dalvik.vm.isa.arm64=x86_64"
+        "ro.enable.native.bridge.exec=1"
+        "ro.dalvik.vm.native.bridge=libndk_translation.so"
+        "ro.ndk_translation.version=0.2.3"
+    )
+fi
+
 BINDER_MOUNTS=()
 if [ -d /dev/binderfs ]; then
     BINDER_MOUNTS+=(-v /dev/binderfs:/dev/binderfs)
@@ -114,7 +169,7 @@ $SUDO docker run -itd --rm --privileged \
     "${BINDER_MOUNTS[@]}" \
     -v "${DATA_DIR}:/data" \
     -p 127.0.0.1:5555:5555 \
-    "$IMAGE" \
+    "$RUN_IMAGE" \
     "androidboot.redroid_gpu_mode=${GPU_MODE}" \
     "androidboot.redroid_width=${RES_W}" \
     "androidboot.redroid_height=${RES_H}" \
@@ -129,13 +184,12 @@ $SUDO docker run -itd --rm --privileged \
     "ro.product.manufacturer=${PROP_MFG}" \
     "ro.product.device=${PROP_DEVICE}" \
     "ro.product.name=${PROP_NAME}" \
-    "ro.enable.native.bridge.exec=1" \
-    "ro.dalvik.vm.native.bridge=libndk_translation.so" \
     "ro.secure=0" \
-    "ro.adb.secure=0"
+    "ro.adb.secure=0" \
+    "${ARM_BOOT_ARGS[@]}"
 
 echo "============================================================"
-echo "🚀 [3/4] Kết nối ADB tới Redroid Android ${REDROID_VER} (127.0.0.1:5555)..."
+echo "🚀 [3/5] Kết nối ADB tới Redroid Android ${REDROID_VER} (127.0.0.1:5555)..."
 echo "============================================================"
 adb start-server >/dev/null 2>&1 || true
 
@@ -171,7 +225,7 @@ if [ "$BOOTED" -ne 1 ]; then
 fi
 
 echo "============================================================"
-echo "⚙️ [4/4] Tinh chỉnh siêu mượt 60 FPS & Tắt toàn bộ hiệu ứng nặng"
+echo "⚙️ [4/5] Tinh chỉnh siêu mượt 60 FPS & Tắt hiệu ứng nặng"
 echo "============================================================"
 ADB="adb -s 127.0.0.1:5555"
 
@@ -193,14 +247,69 @@ echo "   Model   : $($ADB shell getprop ro.product.model | tr -d '\r') ($DEVICE_
 echo "   ABI     : $($ADB shell getprop ro.product.cpu.abilist | tr -d '\r')"
 echo "   Screen  : $($ADB shell wm size | tr -d '\r')"
 
-if [ -n "$AUTO_INSTALL_APK" ]; then
-    echo "📦 Đang tự động tải & cài đặt APK: $AUTO_INSTALL_APK"
-    TMP_APK="/tmp/auto_app.apk"
-    if curl -fsSL -o "$TMP_APK" "$AUTO_INSTALL_APK"; then
-        $ADB install -r -g "$TMP_APK" || echo "⚠️ Cài APK có cảnh báo nhỏ."
-        rm -f "$TMP_APK"
-        echo "✅ Cài APK hoàn tất!"
+echo "============================================================"
+echo "🌐 [5/5] Cài sẵn trình duyệt Chrome (Cromite x64) & App yêu cầu"
+echo "============================================================"
+
+# Chuyển đổi link Google Drive sang link tải thẳng confirm=t
+normalize_apk_url() {
+    local raw="$1"
+    if echo "$raw" | grep -qE 'drive\.google\.com/file/d/'; then
+        local fid
+        fid=$(echo "$raw" | sed -E 's|.*drive\.google\.com/file/d/([^/?#]+).*|\1|')
+        echo "https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t"
+    elif echo "$raw" | grep -qE 'drive\.google\.com/open\?id='; then
+        local fid
+        fid=$(echo "$raw" | sed -E 's|.*[?&]id=([^&]+).*|\1|')
+        echo "https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t"
+    else
+        echo "$raw"
+    fi
+}
+
+# 1. Cài sẵn Cromite (Chromium / Chrome x86_64 native siêu mượt) nếu máy chưa có
+if ! $ADB shell pm list packages | grep -qE 'org\.cromite\.cromite|com\.android\.chrome'; then
+    echo "🌐 Đang tải & cài sẵn trình duyệt Chrome (Cromite x86_64 native)..."
+    AUTH_HDR=()
+    [ -n "${GITHUB_TOKEN:-}" ] && AUTH_HDR=(-H "Authorization: token ${GITHUB_TOKEN}")
+    CHROME_URL=$(curl -fsSL "${AUTH_HDR[@]}" "https://api.github.com/repos/uazo/cromite/releases?per_page=1" 2>/dev/null | \
+        grep -oE 'https://github\.com/uazo/cromite/releases/download/[^"]+x64_ChromePublic\.apk' | head -1 || true)
+    if [ -n "$CHROME_URL" ]; then
+        TMP_CHROME="/tmp/cromite_x64.apk"
+        if curl -fsSL -L -o "$TMP_CHROME" "$CHROME_URL"; then
+            $ADB install -r -g "$TMP_CHROME" && echo "✅ Đã cài xong trình duyệt Chrome (Cromite x64)!" || echo "⚠️ Cài Chrome gặp cảnh báo."
+            rm -f "$TMP_CHROME"
+        fi
+    else
+        echo "⚠️ Không lấy được link Cromite mới nhất — bỏ qua."
     fi
 fi
 
+# 2. Cài sẵn APK người dùng yêu cầu (hỗ trợ nhiều URL phân tách bằng dấu phẩy hoặc khoảng trắng + Google Drive)
+if [ -n "$AUTO_INSTALL_APK" ]; then
+    IFS=',' read -ra APK_LIST <<< "$AUTO_INSTALL_APK"
+    IDX=0
+    for raw_url in "${APK_LIST[@]}"; do
+        raw_url=$(echo "$raw_url" | xargs)
+        [ -z "$raw_url" ] && continue
+        IDX=$((IDX + 1))
+        DL_URL=$(normalize_apk_url "$raw_url")
+        echo "📦 Đang tải & cài đặt APK #${IDX}: $DL_URL"
+        TMP_APK="/tmp/auto_app_${IDX}.apk"
+        if curl -fsSL -L -o "$TMP_APK" "$DL_URL"; then
+            echo "   Dung lượng: $(ls -lh "$TMP_APK" | awk '{print $5}')"
+            if $ADB install -r -g "$TMP_APK"; then
+                echo "✅ Cài đặt APK #${IDX} thành công!"
+            else
+                echo "⚠️ Cài đặt APK #${IDX} thất bại (kiểm tra ABI/tương thích)."
+            fi
+            rm -f "$TMP_APK"
+        else
+            echo "⚠️ Không thể tải APK #${IDX} từ $DL_URL"
+        fi
+    done
+fi
+
+echo "📱 Các ứng dụng đã cài sẵn trên máy:"
+$ADB shell pm list packages -3 | tr -d '\r' || true
 adb devices -l

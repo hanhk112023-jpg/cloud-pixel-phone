@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       rom_engine:
-        description: 'ROM Android siêu mượt (Redroid AOSP 10 Native không QEMU = mượt gấp 4 lần Pixel!)'
+        description: 'ROM Android siêu mượt (Redroid AOSP + libndk ARM64/ARMv7 + Chrome · 0% QEMU, không Pixel)'
         required: true
-        default: 'redroid-aosp10'
+        default: 'redroid-aosp11-arm'
         type: choice
         options:
-          - 'redroid-aosp10' # Redroid Android 10 AOSP Pure (Mượt nhất, 0% QEMU, hỗ trợ ARM)
-          - 'redroid-aosp11' # Redroid Android 11 AOSP Pure
-          - 'aosp10-kvm'     # Android 10 AOSP Pure KVM (không Google Services)
-          - 'aosp11-kvm'     # Android 11 AOSP Pure KVM (hỗ trợ ARM64, không Google Services)
+          - 'redroid-aosp11-arm' # Redroid Android 11 AOSP Pure + ARM64/ARMv7 + Chrome (Mượt nhất & cài được mọi APK ARM!)
+          - 'redroid-aosp10'     # Redroid Android 10 AOSP Pure (x86_64 siêu nhẹ)
+          - 'aosp11-kvm'         # Android 11 AOSP Pure KVM (hỗ trợ ARM64, không Google Services)
+          - 'aosp10-kvm'         # Android 10 AOSP Pure KVM (không Google Services)
       device_model:
         description: 'Hồ sơ dòng máy (bỏ hoàn toàn Google Pixel)'
         required: true
@@ -50,9 +50,9 @@ on:
         default: true
         type: boolean
       auto_install_apk:
-        description: 'Tự động cài đặt APK (Tùy chọn: Nhập link trực tiếp tải file .apk)'
+        description: 'Tự động cài sẵn APK (Hỗ trợ link Google Drive hoặc link trực tiếp .apk)'
         required: false
-        default: ''
+        default: 'https://drive.google.com/file/d/1HbMGychNYxYGPKA0x7ESXwmjX6xjcIKI/view?usp=drivesdk'
       sg_proxy:
         description: 'Proxy thủ công cho Android (Tùy chọn, dạng host:port — mặc định dùng VMESS_JSON)'
         required: false
@@ -73,7 +73,7 @@ concurrency:
 
 jobs:
   launch-phone:
-    name: ⚡ UGCloud Android 10 (Redroid AOSP Pure · 60FPS 24/7)
+    name: ⚡ UGCloud Redroid AOSP (ARM64 · Sẵn Chrome · 60FPS 24/7)
     if: ${{ github.event_name == 'workflow_dispatch' || vars.AUTO_24_7 != 'false' }}
     runs-on: ${{ inputs.runner_mode || 'ubuntu-latest' }}
     timeout-minutes: 360
@@ -87,9 +87,10 @@ jobs:
       SG_PROXY: ${{ inputs.sg_proxy || secrets.SG_PROXY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      ROM_ENGINE: ${{ inputs.rom_engine || 'redroid-aosp10' }}
+      ROM_ENGINE: ${{ inputs.rom_engine || 'redroid-aosp11-arm' }}
       DEVICE_MODEL: ${{ inputs.device_model || 'Redmi K30 Pro' }}
       RESOLUTION: ${{ inputs.resolution || '540x1200' }}
+      AUTO_INSTALL_APK: ${{ inputs.auto_install_apk || 'https://drive.google.com/file/d/1HbMGychNYxYGPKA0x7ESXwmjX6xjcIKI/view?usp=drivesdk' }}
       DURATION_MINUTES: ${{ inputs.duration_minutes || '290' }}
       ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
@@ -150,39 +151,39 @@ jobs:
 
           wait "$PID_BIN" "$PID_SCRCPY" "$PID_CF"
 
-      - name: 🚀 Khởi chạy Android 10 AOSP Siêu Mượt (Redroid Native + Auto-Fallback KVM) & Web UGPhone
+      - name: 🚀 Khởi chạy Redroid AOSP Siêu Mượt (ARM64 + Sẵn Chrome + App Drive) & Web UGPhone
         run: |
           export PATH="/usr/local/lib/android/sdk/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
 
           # 1. Mở Web UGPhone + Rust Engine + Cloudflare Tunnel NGAY LẬP TỨC
-          export SERVER_NODE="Redroid AOSP 10 · ${RESOLUTION}"
+          export SERVER_NODE="Redroid AOSP · ${RESOLUTION}"
           bash scripts/tunnel.sh
 
-          # 2. Khởi chạy ROM Android 10 siêu mượt (KHÔNG Google Pixel, KHÔNG Play Services bloatware!)
+          # 2. Khởi chạy ROM Redroid AOSP Pure (KHÔNG Google Pixel, KHÔNG Play Services bloatware!)
           ANDROID_STARTED=0
           if [[ "$ROM_ENGINE" == redroid-* ]]; then
-            REDROID_VER="10.0.0"
-            [ "$ROM_ENGINE" = "redroid-aosp11" ] && REDROID_VER="11.0.0"
+            REDROID_VER="11.0.0"
+            [ "$ROM_ENGINE" = "redroid-aosp10" ] && REDROID_VER="10.0.0"
 
-            if bash scripts/launch-redroid.sh "$REDROID_VER" "$DEVICE_MODEL" "$RESOLUTION" "${{ inputs.auto_install_apk || '' }}"; then
+            if bash scripts/launch-redroid.sh "$REDROID_VER" "$DEVICE_MODEL" "$RESOLUTION" "$AUTO_INSTALL_APK"; then
               ANDROID_STARTED=1
-              echo "✅ Đã khởi động thành công Redroid Android ${REDROID_VER} (Native Container · 0% QEMU)!"
+              echo "✅ Đã khởi động thành công Redroid Android ${REDROID_VER} (Native Container · ARM64 + Chrome)!"
             else
-              echo "⚠️ Redroid không khả dụng trên kernel này — tự động chuyển sang Fallback AOSP Pure KVM (Không Pixel)!"
+              echo "⚠️ Redroid không khả dụng trên kernel này — tự động chuyển sang Fallback AOSP Pure KVM!"
             fi
           fi
 
-          # 3. Auto-Fallback hoặc chế độ AOSP Pure KVM (Android 10 / 11 default không Google Services)
+          # 3. Auto-Fallback hoặc chế độ AOSP Pure KVM (Android 11/10 default không Google Services)
           if [ "$ANDROID_STARTED" -eq 0 ]; then
-            FALLBACK_API="29"
-            [ "$ROM_ENGINE" = "aosp11-kvm" ] && FALLBACK_API="30"
+            FALLBACK_API="30"
+            [ "$ROM_ENGINE" = "aosp10-kvm" ] && FALLBACK_API="29"
             sudo mkdir -p "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME"
             sudo chown -R "$(id -u):$(id -g)" "$ANDROID_SDK_ROOT" "$ANDROID_AVD_HOME"
 
             bash scripts/setup-sdk.sh "$FALLBACK_API" "default"
             bash scripts/create-avd.sh "ugcloud_a${FALLBACK_API}" "$FALLBACK_API" "default" "$RESOLUTION"
             bash scripts/launch-emulator.sh "ugcloud_a${FALLBACK_API}" "$RESOLUTION"
-            bash scripts/setup-pixel-props.sh "${{ inputs.auto_install_apk || '' }}"
+            bash scripts/setup-pixel-props.sh "$AUTO_INSTALL_APK"
           fi
 
           # 4. Tự động kích hoạt IP Việt Nam (VMESS_JSON) / Proxy cho Android 10

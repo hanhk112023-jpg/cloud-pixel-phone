@@ -105,19 +105,37 @@ impl AdbClient {
     /// Mở nhanh ứng dụng theo alias hoặc package name
     pub async fn launch_app(&self, app_id: &str) -> Result<(bool, String, String)> {
         let pkg = resolve_package_name(app_id);
-        self.run(
-            &[
-                "shell",
-                "monkey",
-                "-p",
-                pkg,
-                "-c",
-                "android.intent.category.LAUNCHER",
-                "1",
-            ],
-            10,
-        )
-        .await
+        let res = self
+            .run(
+                &[
+                    "shell",
+                    "monkey",
+                    "-p",
+                    pkg,
+                    "-c",
+                    "android.intent.category.LAUNCHER",
+                    "1",
+                ],
+                10,
+            )
+            .await?;
+        if !res.0 && (app_id.eq_ignore_ascii_case("chrome") || app_id.eq_ignore_ascii_case("browser")) {
+            return self
+                .run(
+                    &[
+                        "shell",
+                        "monkey",
+                        "-p",
+                        "org.cromite.cromite",
+                        "-c",
+                        "android.intent.category.LAUNCHER",
+                        "1",
+                    ],
+                    10,
+                )
+                .await;
+        }
+        Ok(res)
     }
 
     /// Thu thập thông số thiết bị (model, Android version, pin, app đang mở)
