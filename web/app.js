@@ -83,10 +83,37 @@
   let jpegDecoding = false;
   let pendingJpegBuf = null;
 
-  // Responsive sidebar auto-collapse on smaller viewports
+  const mPing = document.getElementById('mPing');
+  const mFps = document.getElementById('mFps');
+  const mFitBtn = document.getElementById('mFitBtn');
+  const fitLabel = document.getElementById('fitLabel');
+  const qFitText = document.getElementById('qFitText');
+  const sheetStatsLine = document.getElementById('sheetStatsLine');
+
+  // Chế độ hiển thị: 'fill' (tràn viền trên điện thoại/iOS) hoặc 'contain' (vừa khít chuẩn tỷ lệ)
+  const params = new URLSearchParams(location.search);
+  const isEmbeddedApp = params.get('app') === 'ios' || params.get('mode') === 'mobile';
+  const isPhoneViewport = window.innerWidth <= 768 || isEmbeddedApp;
+  let displayFit = localStorage.getItem('ug_display_fit') || (isPhoneViewport ? 'fill' : 'contain');
+
+  if (isEmbeddedApp) {
+    appEl.classList.add('mobile-edge');
+  }
   if (window.innerWidth <= 920) {
     appEl.classList.add('sidebar-collapsed');
   }
+
+  function applyDisplayFit(mode) {
+    displayFit = mode === 'fill' ? 'fill' : 'contain';
+    localStorage.setItem('ug_display_fit', displayFit);
+    phoneFrame.classList.toggle('fit-fill', displayFit === 'fill');
+    phoneFrame.classList.toggle('fit-contain', displayFit === 'contain');
+    const txt = displayFit === 'fill' ? 'Tràn viền' : 'Vừa khít';
+    if (fitLabel) fitLabel.textContent = txt;
+    if (mFitBtn) mFitBtn.textContent = txt;
+    if (qFitText) qFitText.textContent = txt;
+  }
+  applyDisplayFit(displayFit);
 
   // Detect Cloudflare Edge POP (SGN / HAN / HKG / SIN) if running behind CF Tunnel
   detectCloudflarePop();
@@ -220,6 +247,7 @@
       canvas.height = h;
       const isLandscape = w > h;
       phoneFrame.classList.toggle('landscape', isLandscape);
+      phoneFrame.style.setProperty('--phone-ratio', `${w} / ${h}`);
       cardResolution.textContent = `${w}×${h}`;
     }
   }
@@ -344,6 +372,7 @@
     if (now - clientFpsStart >= 1000) {
       const fps = Math.round((clientFrameCount * 1000) / (now - clientFpsStart));
       hudFps.textContent = String(fps);
+      if (mFps) mFps.textContent = `${fps} FPS`;
       clientFrameCount = 0;
       clientFpsStart = now;
     }
@@ -352,6 +381,12 @@
   // =========================================================================
   // SERVER JSON TELEMETRY & CLIPBOARD SYNC
   // =========================================================================
+  function syncQualityChips(presetId) {
+    document.querySelectorAll('.sq-chip').forEach((chip) => {
+      chip.classList.toggle('active', Number(chip.getAttribute('data-preset')) === Number(presetId));
+    });
+  }
+
   function handleServerJson(raw) {
     let msg;
     try {
@@ -368,6 +403,10 @@
       hudCodec.textContent = msg.codec;
       cardModeBadge.textContent = msg.mode === 'scrcpy_h264' ? 'H.264 60FPS' : msg.is_demo ? 'Demo 60FPS' : 'TurboJPEG';
       qualitySelect.value = String(msg.preset_id);
+      syncQualityChips(msg.preset_id);
+      if (sheetStatsLine) {
+        sheetStatsLine.textContent = `${msg.device_label} · ${msg.preset_label}`;
+      }
       demoRibbon.hidden = !msg.is_demo;
       updateCanvasDimensions(msg.width, msg.height);
     } else if (msg.type === 'telemetry') {
@@ -403,6 +442,7 @@
     if (pingSamples.length > 36) pingSamples.shift();
 
     hudPing.textContent = `${rtt} ms`;
+    if (mPing) mPing.textContent = `${rtt}ms`;
     signalBars.className = 'signal-bars ' + (
       rtt < 60 ? 'good' : rtt < 140 ? 'fair' : rtt < 230 ? 'warn' : 'poor'
     );
@@ -469,13 +509,31 @@
 
   function toNormCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    let imgLeft = rect.left;
+    let imgTop = rect.top;
+    let imgW = rect.width;
+    let imgH = rect.height;
+
+    // Khi ở chế độ Vừa khít (contain), tính chính xác vùng ảnh thật loại trừ viền đen để chạm chuẩn 100%
+    if (displayFit === 'contain' && canvas.width > 0 && canvas.height > 0) {
+      const contentRatio = canvas.width / canvas.height;
+      const boxRatio = rect.width / rect.height;
+      if (boxRatio > contentRatio) {
+        imgW = rect.height * contentRatio;
+        imgLeft = rect.left + (rect.width - imgW) / 2;
+      } else {
+        imgH = rect.width / contentRatio;
+        imgTop = rect.top + (rect.height - imgH) / 2;
+      }
+    }
+
+    const nx = Math.max(0, Math.min(1, (clientX - imgLeft) / Math.max(1, imgW)));
+    const ny = Math.max(0, Math.min(1, (clientY - imgTop) / Math.max(1, imgH)));
     return {
       xNorm: Math.round(nx * 65535),
       yNorm: Math.round(ny * 65535),
-      relX: nx,
-      relY: ny
+      relX: Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width))),
+      relY: Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)))
     };
   }
 
@@ -676,8 +734,36 @@
 
   qualitySelect.addEventListener('change', () => {
     const id = Number(qualitySelect.value);
+    syncQualityChips(id);
     sendQualityPreset(id);
     showToast(`Đang chuyển sang: ${qualitySelect.options[qualitySelect.selectedIndex].text}`);
+  });
+
+  document.querySelectorAll('.sq-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const id = Number(chip.getAttribute('data-preset'));
+      qualitySelect.value = String(id);
+      syncQualityChips(id);
+      sendQualityPreset(id);
+      showToast(`Chế độ hình ảnh: ${chip.textContent.trim()}`);
+      closeAllModals();
+    });
+  });
+
+  function toggleDisplayFit() {
+    applyDisplayFit(displayFit === 'fill' ? 'contain' : 'fill');
+    showToast(displayFit === 'fill' ? 'Hiển thị: Tràn viền toàn màn hình' : 'Hiển thị: Vừa khít đúng tỷ lệ máy');
+  }
+
+  document.getElementById('btnToggleFit')?.addEventListener('click', toggleDisplayFit);
+  mFitBtn?.addEventListener('click', toggleDisplayFit);
+  document.getElementById('qToggleFit')?.addEventListener('click', () => {
+    toggleDisplayFit();
+    closeAllModals();
+  });
+  document.getElementById('qScreenshot')?.addEventListener('click', () => {
+    closeAllModals();
+    document.getElementById('btnScreenshot')?.click();
   });
 
   document.getElementById('btnToggleSidebar').addEventListener('click', () => {

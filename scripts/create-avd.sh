@@ -12,6 +12,8 @@ ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
 AVD_HOME="${ANDROID_AVD_HOME:-/opt/android-avd}"
 
 mkdir -p "$AVD_HOME"
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
+export ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT"
 export ANDROID_AVD_HOME="$AVD_HOME"
 export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
 

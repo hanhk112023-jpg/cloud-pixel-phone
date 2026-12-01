@@ -3,11 +3,24 @@ import WebKit
 
 struct CloudWebView: UIViewRepresentable {
     let url: URL
+    let edgeToEdgeFit: Bool
     @Binding var reloadTrigger: Int
     @Binding var isLoading: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
+    }
+
+    private func buildAppURL() -> URL {
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        var items = comps.queryItems ?? []
+        if !items.contains(where: { $0.name == "app" }) {
+            items.append(URLQueryItem(name: "app", value: "ios"))
+        }
+        comps.queryItems = items
+        return comps.url ?? url
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -17,26 +30,40 @@ struct CloudWebView: UIViewRepresentable {
         config.allowsAirPlayForMediaPlayback = false
         config.allowsPictureInPictureMediaPlayback = false
 
+        // Đồng bộ chế độ hiển thị Vừa khít / Tràn viền & chặn zoom trình duyệt iOS
+        let fitValue = edgeToEdgeFit ? "fill" : "contain"
+        let js = """
+        try { localStorage.setItem('ug_display_fit', '\(fitValue)'); } catch(e) {}
+        document.addEventListener('gesturestart', function(e) { e.preventDefault(); }, { passive: false });
+        """
+        let userScript = WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        config.userContentController.addUserScript(userScript)
+
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
-        webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 10/255, green: 14/255, blue: 22/255, alpha: 1)
-        webView.scrollView.backgroundColor = webView.backgroundColor
+        webView.isOpaque = true
+        webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
         webView.scrollView.bounces = false
         webView.scrollView.isScrollEnabled = false
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.showsHorizontalScrollIndicator = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
 
+        let target = buildAppURL()
         context.coordinator.lastReload = reloadTrigger
-        context.coordinator.loadedURL = url
-        webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+        context.coordinator.loadedURL = target
+        webView.load(URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        if context.coordinator.loadedURL != url {
-            context.coordinator.loadedURL = url
-            webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+        let target = buildAppURL()
+        if context.coordinator.loadedURL != target {
+            context.coordinator.loadedURL = target
+            webView.load(URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
         } else if context.coordinator.lastReload != reloadTrigger {
             context.coordinator.lastReload = reloadTrigger
             webView.reload()

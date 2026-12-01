@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Turbo Setup Android SDK, KVM & Prebuilt Binaries on Debian 12 (Bookworm Slim)
-# Tái sử dụng SDK có sẵn từ host (/opt/host-android-sdk) + tải song song để giảm thời gian xuống tối thiểu
 # ==============================================================================
 set -euo pipefail
 
@@ -13,8 +12,11 @@ SCRCPY_VERSION="3.1"
 SUDO=""
 [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
+export ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT"
+
 echo "============================================================"
-echo "⚡ [1/4] Kiểm tra Debian 12 & KVM + Tải song song công cụ"
+echo "⚡ [1/4] Kiểm tra Debian 12 & KVM + Cài đặt thư viện runtime"
 echo "============================================================"
 if [ ! -e /dev/kvm ]; then
     echo "::error::/dev/kvm không khả dụng trên runner!"
@@ -65,7 +67,7 @@ $SUDO apt-get install -y -qq --no-install-recommends \
     libasound2 >/dev/null
 $SUDO ldconfig || true
 
-# Tải song song cloudflared & scrcpy-server ngay sau khi có curl
+# Tải song song cloudflared & scrcpy-server
 (
     if [ ! -x /usr/local/bin/cloudflared ]; then
         $SUDO curl -fsSL -o /usr/local/bin/cloudflared \
@@ -84,31 +86,39 @@ PID_CF=$!
 ) &
 PID_SCRCPY=$!
 
-wait "$PID_CF" "$PID_SCRCPY"
-echo "✅ Đã cài xong thư viện Debian 12 + Cloudflared + Scrcpy v${SCRCPY_VERSION}!"
-
 echo "============================================================"
-echo "🔗 [2/4] Liên kết nhanh Android SDK từ Host (0 giây tải)"
+echo "🔗 [2/4] Chuẩn bị Android SDK trên Debian 12 (tận dụng Host SDK)"
 echo "============================================================"
 mkdir -p "$ANDROID_SDK_ROOT/system-images" "$ANDROID_SDK_ROOT/licenses"
 
-# Liên kết trực tiếp platform-tools, emulator, cmdline-tools từ host nếu có
-for sub in platform-tools emulator cmdline-tools; do
-    if [ -d "$HOST_SDK/$sub" ] && [ ! -e "$ANDROID_SDK_ROOT/$sub" ]; then
-        ln -s "$HOST_SDK/$sub" "$ANDROID_SDK_ROOT/$sub"
-        echo "  ↳ Dùng trực tiếp $sub từ host (0s)"
-    fi
-done
+# Symlink platform-tools từ host (0 giây)
+if [ -d "$HOST_SDK/platform-tools" ] && [ ! -e "$ANDROID_SDK_ROOT/platform-tools" ]; then
+    ln -s "$HOST_SDK/platform-tools" "$ANDROID_SDK_ROOT/platform-tools"
+    echo "  ↳ Dùng trực tiếp platform-tools từ host (0s)"
+fi
 
-if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-    mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
-    TMP_CT="/tmp/commandlinetools"
-    mkdir -p "$TMP_CT"
-    curl -fsSL -o "$TMP_CT/ct.zip" "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-    unzip -q "$TMP_CT/ct.zip" -d "$TMP_CT"
-    rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-    mv "$TMP_CT/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-    rm -rf "$TMP_CT"
+# QUAN TRỌNG: COPY (không symlink) cmdline-tools để avdmanager tính đúng SDK_ROOT=/opt/android-sdk!
+if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" ]; then
+    rm -rf "$ANDROID_SDK_ROOT/cmdline-tools"
+    if [ -d "$HOST_SDK/cmdline-tools/latest" ]; then
+        mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+        cp -a "$HOST_SDK/cmdline-tools/latest" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+        echo "  ↳ Sao chép nhanh cmdline-tools từ host (<1s)"
+    else
+        mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+        TMP_CT="/tmp/commandlinetools"
+        mkdir -p "$TMP_CT"
+        curl -fsSL -o "$TMP_CT/ct.zip" "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+        unzip -q "$TMP_CT/ct.zip" -d "$TMP_CT"
+        mv "$TMP_CT/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+        rm -rf "$TMP_CT"
+    fi
+fi
+
+# Tận dụng emulator từ host nếu đã có sẵn và chưa có trong cache
+if [ ! -x "$ANDROID_SDK_ROOT/emulator/emulator" ] && [ -x "$HOST_SDK/emulator/emulator" ]; then
+    ln -s "$HOST_SDK/emulator" "$ANDROID_SDK_ROOT/emulator"
+    echo "  ↳ Dùng trực tiếp emulator từ host (0s)"
 fi
 
 export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
@@ -120,18 +130,30 @@ IMAGE_DIR="$ANDROID_SDK_ROOT/system-images/android-${API_LEVEL}/${IMAGE_VARIANT}
 IMAGE_TAG="system-images;android-${API_LEVEL};${IMAGE_VARIANT};x86_64"
 
 if [ -f "$IMAGE_DIR/system.img" ] && [ -x "$ANDROID_SDK_ROOT/platform-tools/adb" ] && [ -x "$ANDROID_SDK_ROOT/emulator/emulator" ]; then
-    echo "✅ System Image & Emulator đã có sẵn trong Cache/Host — bỏ qua tải xuống!"
+    echo "✅ System Image & Emulator đã có sẵn trong Cache — bỏ qua tải xuống!"
 else
     yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
-    PKGS=("$IMAGE_TAG")
+    PKGS=()
+    [ ! -f "$IMAGE_DIR/system.img" ] && PKGS+=("$IMAGE_TAG")
     [ ! -x "$ANDROID_SDK_ROOT/platform-tools/adb" ] && PKGS+=("platform-tools")
     [ ! -x "$ANDROID_SDK_ROOT/emulator/emulator" ] && PKGS+=("emulator")
-    echo "Đang tải các gói còn thiếu: ${PKGS[*]} ..."
-    sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "${PKGS[@]}" | grep -v "=" || true
+    if [ "${#PKGS[@]}" -gt 0 ]; then
+        echo "Đang tải các gói còn thiếu: ${PKGS[*]} ..."
+        sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "${PKGS[@]}" | grep -v "=" || true
+    fi
 fi
 
+# Xác nhận chắc chắn system.img đã tồn tại trước khi qua bước tạo AVD
+if [ ! -f "$IMAGE_DIR/system.img" ]; then
+    echo "::error::Không tìm thấy $IMAGE_DIR/system.img sau khi chạy sdkmanager!"
+    ls -la "$ANDROID_SDK_ROOT/system-images" || true
+    exit 1
+fi
+
+wait "$PID_CF" "$PID_SCRCPY"
+
 echo "============================================================"
-echo "✅ [4/4] Android SDK sẵn sàng trên Debian 12!"
+echo "✅ [4/4] Android SDK, System Image & Tools sẵn sàng trên Debian 12!"
 echo "============================================================"
 adb version | head -1
 emulator -version | head -1 || true

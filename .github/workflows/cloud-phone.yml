@@ -75,11 +75,13 @@ jobs:
       - name: 📥 Tải mã nguồn dự án
         uses: actions/checkout@v4
 
-      - name: 💾 Cache System Image Android (Chỉ cache file ROM cần thiết)
+      - name: 💾 Cache System Image & Emulator Android
         uses: actions/cache@v4
         with:
-          path: /opt/android-sdk/system-images
-          key: debian12-sysimg-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v1
+          path: |
+            /opt/android-sdk/system-images
+            /opt/android-sdk/emulator
+          key: debian12-sysimg-emu-api${{ inputs.android_version || '34' }}-${{ inputs.android_image || 'google_apis_playstore' }}-v2
 
       - name: ⚡ Cache Warm AVD + Quick Boot Snapshot (Boot chỉ 8-15 giây!)
         uses: actions/cache@v4
