@@ -817,25 +817,65 @@
     exitImmersive();
   });
 
-  // IP REGION & SINGAPORE PROXY MODAL
+  // IP REGION, VMESS XRAY & PROXY MODAL
   const ipInfoReadout = document.getElementById('ipInfoReadout');
   const proxyInput = document.getElementById('proxyInput');
+  const vmessInput = document.getElementById('vmessInput');
 
-  async function openProxyModal() {
-    openModal('proxyModal');
+  async function refreshIpInfo() {
     ipInfoReadout.textContent = 'Đang kiểm tra IP hiện tại...';
     try {
       const resp = await fetch('/api/ip');
       const d = await resp.json();
       const loc = [d.country, d.city].filter(Boolean).join(' · ');
-      ipInfoReadout.textContent = `${d.ip || '?'} (${loc || 'Unknown'})`;
+      const tag = d.xray_active ? ` [VMess: ${d.vmess_title || 'ON'}]` : '';
+      ipInfoReadout.textContent = `${d.ip || '?'} (${loc || 'Unknown'})${tag}`;
       if (d.android_proxy) proxyInput.value = d.android_proxy;
-    } catch (e) {
+    } catch (_) {
       ipInfoReadout.textContent = 'Không lấy được IP';
     }
   }
 
+  function openProxyModal() {
+    openModal('proxyModal');
+    refreshIpInfo();
+  }
+
   document.getElementById('qOpenProxy')?.addEventListener('click', openProxyModal);
+  document.getElementById('btnOpenProxyDock')?.addEventListener('click', openProxyModal);
+  document.getElementById('btnApplyVmess')?.addEventListener('click', async () => {
+    const cfg = vmessInput?.value.trim();
+    if (!cfg) {
+      showToast('Vui lòng dán JSON VMess hoặc link vmess://');
+      return;
+    }
+    const btn = document.getElementById('btnApplyVmess');
+    btn.disabled = true;
+    btn.textContent = 'Đang kết nối Xray...';
+    showToast('Đang khởi động Xray VMess & đổi IP Android...');
+    try {
+      const resp = await fetch('/api/vmess', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ config: cfg })
+      });
+      const d = await resp.json();
+      showToast(d.success ? d.message : `Lỗi VMess: ${d.error}`);
+      if (d.success) await refreshIpInfo();
+    } catch (err) {
+      showToast(`Lỗi kết nối: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Kết Nối IP (VMess)';
+    }
+  });
+
+  document.getElementById('btnStopVmess')?.addEventListener('click', async () => {
+    await fetch('/api/vmess', { method: 'DELETE' });
+    showToast('Đã tắt VMess & về IP gốc');
+    refreshIpInfo();
+  });
+
   document.getElementById('btnApplyProxy')?.addEventListener('click', async () => {
     const proxy = proxyInput.value.trim();
     const resp = await fetch('/api/proxy', {
@@ -845,7 +885,7 @@
     });
     const d = await resp.json();
     showToast(d.success ? d.message : `Lỗi: ${d.error}`);
-    closeAllModals();
+    refreshIpInfo();
   });
   document.getElementById('btnClearProxy')?.addEventListener('click', async () => {
     proxyInput.value = '';
@@ -856,7 +896,7 @@
     });
     const d = await resp.json();
     showToast(d.success ? d.message : `Lỗi: ${d.error}`);
-    closeAllModals();
+    refreshIpInfo();
   });
 
   ctx.imageSmoothingEnabled = true;

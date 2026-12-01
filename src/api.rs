@@ -70,9 +70,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/backups/upload",
             post(api_backups_upload).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)),
         )
-        // Kiểm tra IP máy chủ & đổi Proxy Singapore trực tiếp trên Android
+        // Kiểm tra IP máy chủ & đổi Proxy / VMess (Việt Nam / Singapore) trực tiếp trên Android
         .route("/api/ip", get(api_ip_info))
         .route("/api/proxy", post(api_set_proxy))
+        .route("/api/vmess", post(api_vmess_start).delete(api_vmess_stop))
         .layer(CompressionLayer::new())
         .layer(cors)
         .with_state(state)
@@ -807,6 +808,9 @@ async fn api_backups_upload(
 
 async fn api_ip_info(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let adb = AdbClient::new(state.config.adb_bin.clone(), state.config.adb_serial.clone());
+    let xray_running = state.xray.is_running().await;
+    let active_vmess = state.xray.active_profile().await;
+
     let current_proxy = if adb.is_device_ready().await {
         adb.run(&["shell", "settings", "get", "global", "http_proxy"], 3)
             .await
@@ -818,18 +822,27 @@ async fn api_ip_info(State(state): State<Arc<AppState>>) -> Json<serde_json::Val
         String::new()
     };
 
-    // Tra cứu IP công khai hiện tại (qua ipinfo.io)
-    let out = tokio::process::Command::new("curl")
-        .args(["-s", "-m", "4", "https://ipinfo.io/json"])
-        .output()
-        .await;
+    let mut cmd = tokio::process::Command::new("curl");
+    cmd.args(["-s", "-m", "6"]);
+    if xray_running {
+        cmd.args([
+            "--proxy",
+            &format!("http://127.0.0.1:{}", crate::proxy::XRAY_HTTP_PORT),
+        ]);
+    }
+    cmd.arg("https://ipinfo.io/json");
 
-    if let Ok(res) = out {
+    if let Ok(res) = cmd.output().await {
         if res.status.success() {
             if let Ok(mut val) = serde_json::from_slice::<serde_json::Value>(&res.stdout) {
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("success".into(), serde_json::json!(true));
                     obj.insert("android_proxy".into(), serde_json::json!(current_proxy));
+                    obj.insert("xray_active".into(), serde_json::json!(xray_running));
+                    obj.insert(
+                        "vmess_title".into(),
+                        serde_json::json!(active_vmess.map(|p| p.title).unwrap_or_default()),
+                    );
                     return Json(val);
                 }
             }
@@ -842,13 +855,14 @@ async fn api_ip_info(State(state): State<Arc<AppState>>) -> Json<serde_json::Val
         "country": "??",
         "city": "",
         "org": "",
-        "android_proxy": current_proxy
+        "android_proxy": current_proxy,
+        "xray_active": xray_running
     }))
 }
 
 #[derive(Deserialize)]
 struct ProxyReq {
-    proxy: String, // "host:port" hoặc "" để tắt proxy
+    proxy: String,
 }
 
 async fn api_set_proxy(
@@ -863,7 +877,7 @@ async fn api_set_proxy(
             Json(serde_json::json!({
                 "success": true,
                 "proxy": proxy,
-                "message": "Chế độ Demo: đã lưu cấu hình Proxy Singapore"
+                "message": "Chế độ Demo: đã lưu cấu hình Proxy"
             })),
         );
     }
@@ -894,6 +908,71 @@ async fn api_set_proxy(
             Json(serde_json::json!({"success": false, "error": e.to_string()})),
         ),
     }
+}
+
+#[derive(Deserialize)]
+struct VmessReq {
+    config: String,
+}
+
+async fn api_vmess_start(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<VmessReq>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let adb = AdbClient::new(state.config.adb_bin.clone(), state.config.adb_serial.clone());
+    match state.xray.start_from_input(&req.config, &adb).await {
+        Ok(profile) => {
+            let ip_check = tokio::process::Command::new("curl")
+                .args([
+                    "-s",
+                    "-m",
+                    "6",
+                    "--proxy",
+                    &format!("http://127.0.0.1:{}", crate::proxy::XRAY_HTTP_PORT),
+                    "https://ipinfo.io/json",
+                ])
+                .output()
+                .await
+                .ok()
+                .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok());
+
+            let ip_summary = ip_check
+                .as_ref()
+                .map(|v| {
+                    let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("?");
+                    let cc = v.get("country").and_then(|x| x.as_str()).unwrap_or("??");
+                    let city = v.get("city").and_then(|x| x.as_str()).unwrap_or("");
+                    format!("{} ({} {})", ip, cc, city).trim().to_string()
+                })
+                .unwrap_or_else(|| format!("{}:{}", profile.address, profile.port));
+
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": true,
+                    "title": profile.title,
+                    "ip_summary": ip_summary,
+                    "message": format!("Đã bật VMess '{}' -> IP: {}", profile.title, ip_summary)
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "success": false,
+                "error": e.to_string()
+            })),
+        ),
+    }
+}
+
+async fn api_vmess_stop(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let adb = AdbClient::new(state.config.adb_bin.clone(), state.config.adb_serial.clone());
+    state.xray.stop(&adb).await;
+    Json(serde_json::json!({
+        "success": true,
+        "message": "Đã tắt VMess và khôi phục IP gốc"
+    }))
 }
 
 

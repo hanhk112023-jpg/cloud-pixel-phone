@@ -4,6 +4,7 @@ mod backup;
 mod capture;
 mod config;
 mod protocol;
+mod proxy;
 mod scrcpy;
 mod state;
 mod ws;

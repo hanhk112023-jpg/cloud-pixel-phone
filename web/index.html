@@ -333,6 +333,11 @@
               <span>Sao lưu</span>
             </button>
 
+            <button class="dock-btn" id="btnOpenProxyDock" title="Đổi IP Việt Nam / Singapore qua VMess hoặc Proxy">
+              <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+              <span>Đổi IP</span>
+            </button>
+
             <button class="dock-btn" id="btnOpenShell" title="Bảng lệnh ADB Shell">
               <svg viewBox="0 0 24 24"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM7.5 15.5 6 14l3-3-3-3 1.5-1.5L12 11l-4.5 4.5zm10.5.5h-6v-2h6v2z"/></svg>
               <span>Shell</span>
@@ -447,23 +452,31 @@
       </button>
       <button class="q-btn" id="qOpenProxy">
         <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
-        <span>IP Sing</span>
+        <span>Đổi IP</span>
       </button>
     </div>
   </div>
 
-  <!-- MODAL 6: KIỂM TRA IP & PROXY SINGAPORE -->
-  <div class="ug-modal" id="proxyModal" role="dialog" aria-label="Đổi IP Proxy Singapore">
+  <!-- MODAL 6: ĐỔI IP VIỆT NAM / SINGAPORE (VMESS XRAY + HTTP PROXY) -->
+  <div class="ug-modal wide-modal" id="proxyModal" role="dialog" aria-label="Đổi IP Việt Nam / Singapore qua VMess hoặc Proxy">
     <div class="modal-head">
-      <h3>Kiểm Tra IP & Proxy Singapore</h3>
+      <h3>Đổi IP Việt Nam / Singapore (VMess · Proxy)</h3>
       <button class="close-x" data-close="proxyModal">✕</button>
     </div>
-    <div class="coord-readout mono" id="ipInfoReadout">Đang kiểm tra IP máy chủ...</div>
-    <p class="modal-desc">Nhập Proxy HTTP Singapore (dạng <code>ip:port</code>) để đổi IP cho trình duyệt/ứng dụng Android ngay lập tức (hoặc bỏ trống để tắt).</p>
-    <input type="text" id="proxyInput" class="ug-input mono" placeholder="vd: 128.199.x.x:8080">
-    <div class="modal-foot">
-      <button class="btn-sec" id="btnClearProxy">Tắt Proxy</button>
-      <button class="btn-pri" id="btnApplyProxy">Áp Dụng IP</button>
+    <div class="coord-readout mono" id="ipInfoReadout">Đang kiểm tra IP hiện tại...</div>
+    <div class="apk-section">
+      <label class="field-label" for="vmessInput">Cách 1: Dán cấu hình VMess (Shadowrocket JSON hoặc link <code>vmess://</code>)</label>
+      <textarea id="vmessInput" class="ug-textarea mono" rows="4" placeholder='Dán JSON VMess (vd: {"host":"...","port":"80","password":"...","obfs":"websocket",...}) hoặc vmess://...'></textarea>
+      <div class="modal-foot">
+        <button class="btn-sec" id="btnStopVmess">Tắt VMess</button>
+        <button class="btn-pri" id="btnApplyVmess">Kết Nối IP (VMess)</button>
+      </div>
+    </div>
+    <div class="apk-divider"><span>HOẶC HTTP PROXY</span></div>
+    <div class="inline-row">
+      <input type="text" id="proxyInput" class="ug-input mono" placeholder="ip:port (vd: 128.199.x.x:8080)">
+      <button class="btn-sec" id="btnClearProxy">Tắt</button>
+      <button class="btn-pri" id="btnApplyProxy">Gắn Proxy</button>
     </div>
   </div>
 

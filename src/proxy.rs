@@ -1,0 +1,397 @@
+//! Bộ quản lý Xray-Core Proxy tích hợp (hỗ trợ Shadowrocket VMess JSON & link vmess://)
+//! Giúp đổi IP của Android Cloud Phone sang IP Việt Nam / Singapore trực tiếp qua `adb reverse` + `http_proxy`.
+
+use anyhow::{Context, Result};
+use base64::Engine;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Arc;
+use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
+use tokio::time::{sleep, Duration};
+use tracing::{info, warn};
+
+use crate::adb::AdbClient;
+
+pub const XRAY_HTTP_PORT: u16 = 10809;
+pub const XRAY_SOCKS_PORT: u16 = 10808;
+const XRAY_CONFIG_PATH: &str = "/tmp/ug_xray_config.json";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VmessProfile {
+    pub title: String,
+    pub address: String,
+    pub port: u16,
+    pub user_id: String,
+    pub alter_id: u16,
+    pub security: String,
+    pub network: String,
+    pub ws_host: String,
+    pub ws_path: String,
+    pub tls: bool,
+}
+
+#[derive(Default)]
+pub struct XrayManager {
+    child: Mutex<Option<Child>>,
+    active_profile: Mutex<Option<VmessProfile>>,
+}
+
+impl XrayManager {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub async fn active_profile(&self) -> Option<VmessProfile> {
+        self.active_profile.lock().await.clone()
+    }
+
+    pub async fn is_running(&self) -> bool {
+        let mut guard = self.child.lock().await;
+        if let Some(ref mut c) = *guard {
+            match c.try_wait() {
+                Ok(None) => return true,
+                _ => {
+                    *guard = None;
+                }
+            }
+        }
+        false
+    }
+
+    /// Dừng Xray-Core và gỡ proxy trên Android
+    pub async fn stop(&self, adb: &AdbClient) {
+        if let Some(mut c) = self.child.lock().await.take() {
+            let _ = c.kill().await;
+        }
+        *self.active_profile.lock().await = None;
+
+        if adb.is_device_ready().await {
+            let _ = adb
+                .run(&["shell", "settings", "put", "global", "http_proxy", ":0"], 4)
+                .await;
+            let rev = format!("tcp:{}", XRAY_HTTP_PORT);
+            let _ = adb.run(&["reverse", "--remove", &rev], 3).await;
+        }
+    }
+
+    /// Phân tích cấu hình Shadowrocket JSON hoặc link `vmess://`, khởi chạy Xray-core và gắn vào Android
+    pub async fn start_from_input(&self, raw_input: &str, adb: &AdbClient) -> Result<VmessProfile> {
+        let profile = parse_vmess_input(raw_input)?;
+        let xray_bin = ensure_xray_binary().await?;
+        let xray_cfg = build_xray_config(&profile);
+
+        tokio::fs::write(XRAY_CONFIG_PATH, serde_json::to_string_pretty(&xray_cfg)?)
+            .await
+            .context("Không ghi được file cấu hình Xray")?;
+
+        // Dừng tiến trình cũ nếu đang chạy
+        if let Some(mut old) = self.child.lock().await.take() {
+            let _ = old.kill().await;
+            sleep(Duration::from_millis(150)).await;
+        }
+
+        info!(
+            "Khởi chạy Xray VMess '{}' -> {}:{} (ws={}, path={})",
+            profile.title, profile.address, profile.port, profile.ws_host, profile.ws_path
+        );
+
+        let child = Command::new(&xray_bin)
+            .args(["run", "-c", XRAY_CONFIG_PATH])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("Không khởi chạy được {}", xray_bin))?;
+
+        *self.child.lock().await = Some(child);
+        *self.active_profile.lock().await = Some(profile.clone());
+
+        // Chờ cổng 10809 sẵn sàng (tối đa 2 giây)
+        for _ in 0..20 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", XRAY_HTTP_PORT))
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+
+        // Gắn ngược cổng HTTP Proxy vào Android qua `adb reverse` (hoạt động tức thì không cần reboot!)
+        if adb.is_device_ready().await {
+            let port_spec = format!("tcp:{}", XRAY_HTTP_PORT);
+            let _ = adb.run(&["reverse", &port_spec, &port_spec], 5).await;
+            let proxy_addr = format!("127.0.0.1:{}", XRAY_HTTP_PORT);
+            if let Ok((true, _, _)) = adb
+                .run(&["shell", "settings", "put", "global", "http_proxy", &proxy_addr], 5)
+                .await
+            {
+                info!("Đã gắn VMess HTTP Proxy ({}) vào Android thành công!", proxy_addr);
+            } else {
+                warn!("Không đặt được global http_proxy qua ADB");
+            }
+        }
+
+        Ok(profile)
+    }
+}
+
+/// Phân tích cả Shadowrocket JSON lẫn chuẩn `vmess://base64`
+pub fn parse_vmess_input(raw: &str) -> Result<VmessProfile> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("Cấu hình VMess đang trống");
+    }
+
+    let val: Value = if let Some(b64) = trimmed.strip_prefix("vmess://") {
+        let cleaned: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(&cleaned)
+            .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&cleaned))
+            .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&cleaned))
+            .context("Không giải mã được chuỗi base64 vmess://")?;
+        serde_json::from_slice(&decoded).context("JSON bên trong vmess:// không hợp lệ")?
+    } else {
+        serde_json::from_str(trimmed).context("Chuỗi JSON VMess không hợp lệ")?
+    };
+
+    let str_field = |keys: &[&str]| -> String {
+        for k in keys {
+            if let Some(v) = val.get(*k) {
+                if let Some(s) = v.as_str() {
+                    if !s.trim().is_empty() {
+                        return s.trim().to_string();
+                    }
+                } else if let Some(n) = v.as_i64() {
+                    return n.to_string();
+                } else if let Some(n) = v.as_u64() {
+                    return n.to_string();
+                }
+            }
+        }
+        String::new()
+    };
+
+    // Nhận diện định dạng Shadowrocket JSON vs V2RayN JSON:
+    // Shadowrocket lưu địa chỉ ở "host", UUID tài khoản ở "password", SNI/WS Host ở "obfsParam", "obfs"="websocket"
+    let is_shadowrocket = val.get("obfs").is_some()
+        || val.get("obfsParam").is_some()
+        || (val.get("password").is_some() && val.get("add").is_none());
+
+    let address = if is_shadowrocket {
+        str_field(&["host", "server", "add"])
+    } else {
+        str_field(&["add", "host", "server"])
+    };
+    if address.is_empty() {
+        anyhow::bail!("Thiếu địa chỉ máy chủ (host / add)");
+    }
+
+    let port: u16 = str_field(&["port"])
+        .parse()
+        .context("Thiếu hoặc sai số cổng (port)")?;
+
+    let user_id = if is_shadowrocket {
+        str_field(&["password", "id", "uuid"])
+    } else {
+        str_field(&["id", "password", "uuid"])
+    };
+    if user_id.is_empty() {
+        anyhow::bail!("Thiếu UUID người dùng VMess (password / id)");
+    }
+
+    let alter_id: u16 = str_field(&["alterId", "aid"]).parse().unwrap_or(0);
+    let security = {
+        let m = str_field(&["method", "scy", "security"]);
+        if m.is_empty() { "auto".to_string() } else { m }
+    };
+
+    let obfs = str_field(&["obfs", "net"]).to_ascii_lowercase();
+    let network = if obfs == "websocket" || obfs == "ws" {
+        "ws".to_string()
+    } else if obfs == "grpc" {
+        "grpc".to_string()
+    } else {
+        "tcp".to_string()
+    };
+
+    let ws_host = if is_shadowrocket {
+        str_field(&["obfsParam", "wsHost", "sni"])
+    } else {
+        str_field(&["host", "obfsParam", "sni"])
+    };
+
+    let ws_path = {
+        let p = str_field(&["path"]);
+        if p.is_empty() { "/".to_string() } else { p }
+    };
+
+    let tls_raw = str_field(&["tls"]).to_ascii_lowercase();
+    let tls = tls_raw == "tls" || tls_raw == "1" || tls_raw == "true" || port == 443;
+
+    let title = {
+        let t = str_field(&["title", "ps", "name"]);
+        if t.is_empty() {
+            format!("VMess {}:{}", address, port)
+        } else {
+            t
+        }
+    };
+
+    Ok(VmessProfile {
+        title,
+        address,
+        port,
+        user_id,
+        alter_id,
+        security,
+        network,
+        ws_host,
+        ws_path,
+        tls,
+    })
+}
+
+pub fn build_xray_config(p: &VmessProfile) -> Value {
+    let mut stream = json!({
+        "network": p.network,
+        "security": if p.tls { "tls" } else { "none" }
+    });
+
+    if p.network == "ws" {
+        let mut ws = json!({ "path": p.ws_path });
+        if !p.ws_host.is_empty() {
+            ws["headers"] = json!({ "Host": p.ws_host });
+        }
+        stream["wsSettings"] = ws;
+    }
+
+    if p.tls && !p.ws_host.is_empty() {
+        stream["tlsSettings"] = json!({
+            "serverName": p.ws_host,
+            "allowInsecure": true
+        });
+    }
+
+    json!({
+        "log": { "loglevel": "warning" },
+        "inbounds": [
+            {
+                "tag": "http-in",
+                "listen": "127.0.0.1",
+                "port": XRAY_HTTP_PORT,
+                "protocol": "http",
+                "settings": { "allowTransparent": false }
+            },
+            {
+                "tag": "socks-in",
+                "listen": "127.0.0.1",
+                "port": XRAY_SOCKS_PORT,
+                "protocol": "socks",
+                "settings": { "udp": true }
+            }
+        ],
+        "outbounds": [
+            {
+                "tag": "vmess-out",
+                "protocol": "vmess",
+                "settings": {
+                    "vnext": [{
+                        "address": p.address,
+                        "port": p.port,
+                        "users": [{
+                            "id": p.user_id,
+                            "alterId": p.alter_id,
+                            "security": p.security
+                        }]
+                    }]
+                },
+                "streamSettings": stream
+            },
+            {
+                "tag": "direct",
+                "protocol": "freedom"
+            }
+        ]
+    })
+}
+
+async fn ensure_xray_binary() -> Result<String> {
+    for cand in ["/usr/local/bin/xray", "/usr/bin/xray", "/tmp/xray/xray"] {
+        if Path::new(cand).exists() {
+            return Ok(cand.to_string());
+        }
+    }
+
+    info!("Chưa thấy xray-core — đang tải nhanh Xray-linux-64 từ GitHub Releases...");
+    let dl_dir = "/tmp/xray";
+    tokio::fs::create_dir_all(dl_dir).await?;
+    let zip_path = "/tmp/xray/xray.zip";
+
+    let st = Command::new("curl")
+        .args([
+            "-fsSL",
+            "-o",
+            zip_path,
+            "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip",
+        ])
+        .status()
+        .await
+        .context("Không tải được Xray-core")?;
+    if !st.success() {
+        anyhow::bail!("Tải Xray-core thất bại");
+    }
+
+    let uz = Command::new("unzip")
+        .args(["-oq", zip_path, "xray", "-d", dl_dir])
+        .status()
+        .await
+        .context("Không giải nén được xray")?;
+    if !uz.success() {
+        anyhow::bail!("Giải nén xray thất bại");
+    }
+
+    let bin = "/tmp/xray/xray";
+    let _ = Command::new("chmod").args(["+x", bin]).status().await;
+    Ok(bin.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_shadowrocket_vmess_json() {
+        let sample = r#"{
+            "host": "10.0.0.1",
+            "port": "80",
+            "type": "Vmess",
+            "uuid": "LOCAL-SHADOWROCKET-ID",
+            "password": "11111111-2222-3333-4444-555555555555",
+            "alterId": "0",
+            "method": "auto",
+            "obfs": "websocket",
+            "obfsParam": "cdn.example.net",
+            "path": "/ws-vn",
+            "title": "VN HANOI"
+        }"#;
+        let p = parse_vmess_input(sample).unwrap();
+        assert_eq!(p.address, "10.0.0.1");
+        assert_eq!(p.port, 80);
+        // Phải lấy `password` làm VMess user ID (không nhầm với Shadowrocket local uuid)
+        assert_eq!(p.user_id, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(p.network, "ws");
+        assert_eq!(p.ws_host, "cdn.example.net");
+        assert_eq!(p.ws_path, "/ws-vn");
+        assert!(!p.tls);
+
+        let cfg = build_xray_config(&p);
+        assert_eq!(cfg["outbounds"][0]["protocol"], "vmess");
+        assert_eq!(
+            cfg["outbounds"][0]["streamSettings"]["wsSettings"]["headers"]["Host"],
+            "cdn.example.net"
+        );
+    }
+}

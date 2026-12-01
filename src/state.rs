@@ -160,6 +160,9 @@ pub struct AppState {
     // Metrics & active WebSocket connections
     pub active_clients: AtomicUsize,
     pub stats: RwLock<EngineStats>,
+
+    // Xray-core VMess Proxy Manager (đổi IP VN / Sing trực tiếp)
+    pub xray: Arc<crate::proxy::XrayManager>,
 }
 
 impl AppState {
@@ -190,6 +193,7 @@ impl AppState {
             clipboard_tx,
             active_clients: AtomicUsize::new(0),
             stats: RwLock::new(stats),
+            xray: crate::proxy::XrayManager::new(),
         })
     }
 

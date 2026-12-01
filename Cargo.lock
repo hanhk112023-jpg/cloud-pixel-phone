@@ -309,6 +309,7 @@ dependencies = [
  "ahash",
  "anyhow",
  "axum",
+ "base64",
  "bytes",
  "clap",
  "futures-util",

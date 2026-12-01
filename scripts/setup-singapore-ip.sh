@@ -1,50 +1,60 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Thiết lập IP Singapore (WireGuard VPN SG hoặc HTTP Proxy SG) cho Cloud Phone
+# Thiết lập IP Việt Nam / Singapore (VMess Xray-Core, WireGuard VPN hoặc HTTP Proxy)
 # ==============================================================================
 set -euo pipefail
 
 SG_PROXY="${1:-${SG_PROXY:-}}"
 WG_CONFIG_B64="${WG_CONFIG_B64:-}"
+VMESS_JSON="${VMESS_JSON:-}"
+APP_PORT="${PORT:-8080}"
 SUDO=""
 [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
 echo "============================================================"
-echo "🇸🇬 Kiểm tra & thiết lập IP khu vực cho Cloud Phone"
+echo "🇻🇳🇸🇬 Thiết lập IP khu vực cho Cloud Phone (VMess / WireGuard / Proxy)"
 echo "============================================================"
 
-# 1. Nếu có cấu hình WireGuard Singapore (Secret WG_CONFIG_B64) -> đổi toàn bộ lưu lượng sang IP Singapore!
+# 1. Nếu có Secret VMESS_JSON (Shadowrocket JSON hoặc vmess://) -> kích hoạt ngay Xray-core qua Rust API!
+if [ -n "$VMESS_JSON" ]; then
+    echo "🚀 Phát hiện Secret VMESS_JSON — đang kích hoạt Xray VMess & gắn IP cho Android..."
+    PAYLOAD=$(python3 -c 'import json,os; print(json.dumps({"config": os.environ["VMESS_JSON"]}))' 2>/dev/null || \
+        node -e 'console.log(JSON.stringify({config: process.env.VMESS_JSON}))' 2>/dev/null || true)
+    if [ -n "$PAYLOAD" ]; then
+        curl -s -X POST "http://127.0.0.1:${APP_PORT}/api/vmess" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" || true
+        echo ""
+    else
+        # Fallback không cần python3/node bằng file JSON tạm
+        ESC=$(printf '%s' "$VMESS_JSON" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' ')
+        curl -s -X POST "http://127.0.0.1:${APP_PORT}/api/vmess" \
+            -H "Content-Type: application/json" \
+            -d "{\"config\":\"${ESC}\"}" || true
+        echo ""
+    fi
+fi
+
+# 2. Nếu có cấu hình WireGuard (Secret WG_CONFIG_B64)
 if [ -n "$WG_CONFIG_B64" ]; then
-    echo "🔐 Phát hiện WG_CONFIG_B64 — đang kích hoạt WireGuard Singapore VPN..."
+    echo "🔐 Phát hiện WG_CONFIG_B64 — đang kích hoạt WireGuard VPN..."
     $SUDO apt-get update -qq >/dev/null 2>&1 || true
     $SUDO apt-get install -y -qq --no-install-recommends wireguard-tools iproute2 openresolv >/dev/null 2>&1 || true
     $SUDO mkdir -p /etc/wireguard
     echo "$WG_CONFIG_B64" | base64 -d | $SUDO tee /etc/wireguard/wg0.conf >/dev/null
     $SUDO chmod 600 /etc/wireguard/wg0.conf
-    if $SUDO wg-quick up wg0 >/dev/null 2>&1; then
-        echo "✅ Đã kết nối WireGuard Singapore VPN thành công!"
-    else
-        echo "⚠️ Không thể bật WireGuard kernel (tiếp tục dùng mạng mặc định)."
-    fi
+    $SUDO wg-quick up wg0 >/dev/null 2>&1 && echo "✅ WireGuard đã kết nối!" || true
 fi
 
-# 2. Nếu có SG_PROXY (host:port) -> gắn trực tiếp lên hệ thống Android
-if [ -n "$SG_PROXY" ] && command -v adb >/dev/null 2>&1; then
+# 3. Nếu có HTTP Proxy thủ công (SG_PROXY) và chưa dùng VMess
+if [ -n "$SG_PROXY" ] && [ -z "$VMESS_JSON" ] && command -v adb >/dev/null 2>&1; then
     if adb get-state 2>/dev/null | grep -q "device"; then
-        echo "🌐 Đang gắn Proxy Singapore ($SG_PROXY) vào Android..."
+        echo "🌐 Đang gắn HTTP Proxy ($SG_PROXY) vào Android..."
         adb shell settings put global http_proxy "$SG_PROXY" || true
-        echo "✅ Đã áp dụng Proxy Singapore lên Android!"
+        echo "✅ Đã áp dụng Proxy lên Android!"
     fi
 fi
 
-# 3. In thông tin IP thực tế hiện tại
-IP_JSON=$(curl -s -m 5 https://ipinfo.io/json || true)
-CUR_IP=$(echo "$IP_JSON" | grep -oE '"ip": *"[^"]+"' | cut -d'"' -f4 || echo "unknown")
-CUR_COUNTRY=$(echo "$IP_JSON" | grep -oE '"country": *"[^"]+"' | cut -d'"' -f4 || echo "??")
-CUR_CITY=$(echo "$IP_JSON" | grep -oE '"city": *"[^"]+"' | cut -d'"' -f4 || echo "")
-echo "📍 IP hiện tại của máy chủ: ${CUR_IP} (${CUR_COUNTRY} ${CUR_CITY})"
-if [ "$CUR_COUNTRY" != "SG" ] && [ -z "$SG_PROXY" ] && [ -z "$WG_CONFIG_B64" ]; then
-    echo "ℹ️ Lưu ý: GitHub Actions miễn phí đặt máy chủ tại Mỹ (US ~220-290ms từ VN)."
-    echo "   Để có IP Singapore thật & Ping chỉ 25-35ms: dùng VPS Singapore (chạy ./scripts/deploy-singapore-vps.sh)"
-    echo "   hoặc nhập SG_PROXY / Secret WG_CONFIG_B64 khi chạy workflow!"
-fi
+# 4. In thông tin IP thực tế (tự đi qua Xray 10809 nếu VMess đang bật)
+curl -s -m 6 "http://127.0.0.1:${APP_PORT}/api/ip" || true
+echo ""

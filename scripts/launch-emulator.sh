@@ -55,6 +55,15 @@ start_emulator() {
     if [ -n "${SG_PROXY:-}" ]; then
         extra_args+=(-http-proxy "$SG_PROXY")
     fi
+
+    local gpu_mode="swiftshader_indirect"
+    if [ -e /dev/dri/renderD128 ] || command -v nvidia-smi >/dev/null 2>&1; then
+        gpu_mode="host"
+        echo "🎮 Phát hiện GPU phần cứng! Kích hoạt -gpu host (giảm tải CPU tối đa, 60-120 FPS)."
+    else
+        echo "ℹ️ Máy chủ không có GPU vật lý — dùng swiftshader_indirect tối ưu 720x1600."
+    fi
+
     rm -f /tmp/emulator.log
     nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd "$AVD_NAME" \
         -no-window \
@@ -64,14 +73,14 @@ start_emulator() {
         -camera-front none \
         -no-metrics \
         -netfast \
-        -gpu swiftshader_indirect \
+        -gpu "$gpu_mode" \
         -cores "$CPU_CORES" \
         -memory 3072 \
         -timezone Asia/Ho_Chi_Minh \
         "${extra_args[@]}" \
         > /tmp/emulator.log 2>&1 &
     EMU_PID=$!
-    echo "Emulator PID: $EMU_PID (cores=$CPU_CORES, ANDROID_HOME=$ANDROID_HOME)"
+    echo "Emulator PID: $EMU_PID (cores=$CPU_CORES, gpu=$gpu_mode)"
 }
 
 BOOTED_FROM_SNAPSHOT=0

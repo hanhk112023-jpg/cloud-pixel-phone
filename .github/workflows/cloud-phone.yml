@@ -82,6 +82,7 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      VMESS_JSON: ${{ secrets.VMESS_JSON }}
       WG_CONFIG_B64: ${{ secrets.WG_CONFIG_B64 }}
       SG_PROXY: ${{ inputs.sg_proxy || secrets.SG_PROXY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
