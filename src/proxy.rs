@@ -417,6 +417,7 @@ pub fn build_xray_config(p: &VmessProfile) -> Value {
 }
 
 /// Chuyển hướng trong suốt 100% lưu lượng TCP từ container Redroid (172.17.0.0/16) vào Xray dokodemo-door:12345
+/// Dùng DNAT --to-destination <docker0_ip>:12345 thay cho REDIRECT vì Azure kernel thiếu module xt_REDIRECT nhưng luôn có nf_nat DNAT (Docker dùng sẵn)
 async fn setup_redroid_transparent_proxy(vmess_host: &str) -> (bool, String) {
     let safe_host: String = vmess_host
         .chars()
@@ -431,6 +432,8 @@ if [ -z "$IPT" ]; then
   echo "iptables binary not found" >&2
   exit 1
 fi
+GW_IP=$(ip -4 addr show docker0 2>/dev/null | awk '/inet /{{split($2,a,"/"); print a[1]; exit}}')
+[ -z "$GW_IP" ] && GW_IP="172.17.0.1"
 if ! $IPT -t nat -L UG_XRAY >/dev/null 2>&1; then
   $IPT -t nat -N UG_XRAY || exit 1
 fi
@@ -445,7 +448,7 @@ fi
 if [ -n "$VMESS_IP" ]; then
   $IPT -t nat -A UG_XRAY -d "${{VMESS_IP}}/32" -j RETURN || exit 1
 fi
-$IPT -t nat -A UG_XRAY -p tcp -j REDIRECT --to-ports {port} || exit 1
+$IPT -t nat -A UG_XRAY -p tcp -j DNAT --to-destination "${{GW_IP}}:{port}" || exit 1
 while $IPT -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
 $IPT -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY || exit 1
 $IPT -C INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || \
@@ -457,7 +460,7 @@ $IPT -C INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || \
 
     let (ok, err) = run_privileged_sh(&script).await;
     if !ok {
-        warn!("Không thể cài iptables transparent proxy: {}", err);
+        warn!("Không thể cài iptables DNAT transparent proxy: {}", err);
     }
     (ok, err)
 }

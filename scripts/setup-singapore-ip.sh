@@ -55,9 +55,11 @@ if [ -n "$SG_PROXY" ] && [ -z "$VMESS_JSON" ] && command -v adb >/dev/null 2>&1;
     fi
 fi
 
-# 4. Đảm bảo Transparent Kernel Proxy (iptables REDIRECT -> Xray :12345) luôn bật cho Redroid Docker!
+# 4. Đảm bảo Transparent Kernel Proxy (iptables DNAT -> Xray :12345) luôn bật cho Redroid Docker!
 if [ -n "$VMESS_JSON" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "ugcloud-android"; then
     VMESS_HOST=$(python3 -c 'import json,os; d=json.loads(os.environ["VMESS_JSON"]); print(d.get("host") or d.get("add") or "")' 2>/dev/null || true)
+    GW_IP=$(ip -4 addr show docker0 2>/dev/null | awk '/inet /{split($2,a,"/"); print a[1]; exit}')
+    [ -z "$GW_IP" ] && GW_IP="172.17.0.1"
     IPT=$($SUDO which iptables 2>/dev/null || echo "/usr/sbin/iptables")
     if [ -x "$IPT" ]; then
         $SUDO "$IPT" -t nat -N UG_XRAY 2>/dev/null || true
@@ -72,13 +74,13 @@ if [ -n "$VMESS_JSON" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -q
             fi
             [ -n "$VMESS_IP" ] && $SUDO "$IPT" -t nat -A UG_XRAY -d "${VMESS_IP}/32" -j RETURN
         fi
-        $SUDO "$IPT" -t nat -A UG_XRAY -p tcp -j REDIRECT --to-ports 12345
+        $SUDO "$IPT" -t nat -A UG_XRAY -p tcp -j DNAT --to-destination "${GW_IP}:12345"
         while $SUDO "$IPT" -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; do :; done
         $SUDO "$IPT" -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY
         $SUDO "$IPT" -C INPUT -s 172.17.0.0/16 -p tcp --dport 12345 -j ACCEPT 2>/dev/null || \
             $SUDO "$IPT" -I INPUT 1 -s 172.17.0.0/16 -p tcp --dport 12345 -j ACCEPT || true
         adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
-        echo "✅ Đã áp dụng trực tiếp Transparent Kernel Proxy (iptables -> Xray :12345) & xóa http_proxy :0!"
+        echo "✅ Đã áp dụng Transparent Kernel Proxy (iptables DNAT -> ${GW_IP}:12345) & xóa http_proxy :0!"
         $SUDO "$IPT" -t nat -L UG_XRAY -n || true
     fi
 fi
