@@ -405,10 +405,10 @@ pub async fn create_backup(
 
     meta.size_bytes = fs::metadata(&archive_path).await?.len();
 
-    // Cập nhật bản mới nhất cục bộ + đồng bộ lên GitHub Release backup-latest
-    let latest_copy = backup_dir.join("cloudphone_latest.tar.gz");
-    let _ = fs::copy(&archive_path, &latest_copy).await;
-    if is_real_adb {
+    // Chỉ cập nhật bản mới nhất & đồng bộ lên GitHub Cloud khi sao lưu từ máy Android thật có dữ liệu (KHÔNG bao giờ ghi đè bằng bản Demo rỗng!)
+    if is_real_adb && (meta.has_appdata || meta.apk_count > 0 || meta.has_sdcard) && meta.size_bytes > 10_240 {
+        let latest_copy = backup_dir.join("cloudphone_latest.tar.gz");
+        let _ = fs::copy(&archive_path, &latest_copy).await;
         meta.cloud_synced = sync_backup_to_github(&latest_copy).await;
     }
 

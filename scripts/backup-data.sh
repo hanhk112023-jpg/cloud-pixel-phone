@@ -15,10 +15,16 @@ echo "============================================================"
 echo "💾 Bắt đầu sao lưu dữ liệu Cloud Phone..."
 echo "============================================================"
 
-# Ưu tiên gọi API Rust nội bộ để sao lưu đồng bộ & có sidecar metadata chuẩn
+# Bắt buộc phải có máy Android thật đang kết nối ADB (tránh tạo bản sao lưu Demo 1KB ghi đè mất dữ liệu thật khi job lỗi sớm!)
+if ! adb get-state 2>/dev/null | grep -q "device"; then
+    echo "ℹ️ Android ADB chưa kết nối — bỏ qua sao lưu để bảo vệ bản sao lưu cũ trên GitHub Cloud."
+    exit 0
+fi
+
+# Ưu tiên gọi API Rust nội bộ để sao lưu đồng bộ (AppData + APK + /sdcard + tự sync GitHub Release)
 BACKUP_FILE=""
 if curl -sf "http://127.0.0.1:${APP_PORT}/api/ping" >/dev/null 2>&1; then
-    RESP=$(curl -sf -X POST "http://127.0.0.1:${APP_PORT}/api/backups/create" \
+    RESP=$(curl -sf --max-time 180 -X POST "http://127.0.0.1:${APP_PORT}/api/backups/create" \
         -H "Content-Type: application/json" \
         -d "{\"note\": \"${NOTE}\"}" || true)
     BACKUP_FILE=$(echo "$RESP" | grep -oE 'cloudphone_backup_[0-9]+\.tar\.gz' | head -1 || true)
@@ -31,7 +37,8 @@ if [ -z "$BACKUP_FILE" ] && adb get-state 2>/dev/null | grep -q "device"; then
     STAGE="/tmp/backup_stage_${TS}"
     mkdir -p "$STAGE/apks"
 
-    for pkg in $(adb shell pm list packages -3 2>/dev/null | sed 's/package://g' | tr -d '\r'); do
+    PKGS=$(adb shell pm list packages -3 2>/dev/null | sed 's/package://g' | tr -d '\r')
+    for pkg in $PKGS; do
         [ -z "$pkg" ] && continue
         mkdir -p "$STAGE/apks/$pkg"
         idx=0
@@ -41,15 +48,21 @@ if [ -z "$BACKUP_FILE" ] && adb get-state 2>/dev/null | grep -q "device"; then
         done
     done
 
+    if [ -n "$PKGS" ]; then
+        adb shell "rm -f /data/local/tmp/ug_appdata.tar; tar -cf /data/local/tmp/ug_appdata.tar -C /data/user/0 --exclude='*/cache' --exclude='*/code_cache' --exclude='*/no_backup' --exclude='*/files/origin*.apk' $(echo $PKGS) 2>/dev/null || true" || true
+        adb pull /data/local/tmp/ug_appdata.tar "$STAGE/appdata.tar" >/dev/null 2>&1 || true
+        adb shell "rm -f /data/local/tmp/ug_appdata.tar" >/dev/null 2>&1 || true
+    fi
+
     adb shell "tar -cf /data/local/tmp/ug_sdcard.tar -C /sdcard Download Documents Pictures DCIM Android/obb 2>/dev/null || true" || true
     adb pull /data/local/tmp/ug_sdcard.tar "$STAGE/sdcard.tar" >/dev/null 2>&1 || true
     adb shell "rm -f /data/local/tmp/ug_sdcard.tar" >/dev/null 2>&1 || true
 
-    tar -czf "$BACKUP_DIR/$BACKUP_FILE" -C "$STAGE" .
+    GZIP=-1 tar -czf "$BACKUP_DIR/$BACKUP_FILE" -C "$STAGE" .
     rm -rf "$STAGE"
 fi
 
-if [ -n "$BACKUP_FILE" ] && [ -f "$BACKUP_DIR/$BACKUP_FILE" ]; then
+if [ -n "$BACKUP_FILE" ] && [ -f "$BACKUP_DIR/$BACKUP_FILE" ] && [ "$(stat -c %s "$BACKUP_DIR/$BACKUP_FILE" 2>/dev/null || echo 0)" -gt 10240 ]; then
     cp -f "$BACKUP_DIR/$BACKUP_FILE" "$BACKUP_DIR/cloudphone_latest.tar.gz"
     SIZE_H=$(du -h "$BACKUP_DIR/$BACKUP_FILE" | awk '{print $1}')
     echo "✅ Đã sao lưu thành công: $BACKUP_DIR/$BACKUP_FILE ($SIZE_H)"

@@ -97,14 +97,39 @@ start_tunnel() {
     echo "$url"
 }
 
-# Thử QUIC nhanh trong 7 giây (nếu runner chặn UDP sẽ chuyển ngay sang HTTP/2 chỉ mất 3 giây!)
-TUNNEL_URL=$(start_tunnel "quic" 7)
+# Thử QUIC nhanh trong 7 giây, sau đó HTTP/2 và tự động thử lại nếu Cloudflare trả về 429 rate-limit!
+TUNNEL_URL=""
 TUNNEL_PROTO="QUIC (UDP/HTTP3)"
+for attempt in 1 2 3 4; do
+    if [ "$attempt" -eq 1 ]; then
+        TUNNEL_URL=$(start_tunnel "quic" 8)
+        TUNNEL_PROTO="QUIC (UDP/HTTP3)"
+    fi
+    if [ -z "$TUNNEL_URL" ]; then
+        echo "ℹ️ [Lần ${attempt}/4] Khởi tạo Cloudflare Tunnel HTTP/2..."
+        TUNNEL_URL=$(start_tunnel "http2" 16)
+        TUNNEL_PROTO="HTTP/2"
+    fi
+    [ -n "$TUNNEL_URL" ] && break
+    if grep -q "429" /tmp/cloudflared.log 2>/dev/null; then
+        echo "⚠️ Cloudflare Quick Tunnel tạm giới hạn 429 — chờ $((attempt * 8))s rồi thử lại..."
+        sleep $((attempt * 8))
+    else
+        sleep 4
+    fi
+done
 
-if [ -z "$TUNNEL_URL" ]; then
-    echo "ℹ️ Chuyển sang giao thức HTTP/2 siêu tốc..."
-    TUNNEL_URL=$(start_tunnel "http2" 25)
-    TUNNEL_PROTO="HTTP/2"
+# Fallback sang localhost.run HTTPS nếu Cloudflare vẫn trả về 429 kéo dài
+if [ -z "$TUNNEL_URL" ] && command -v ssh >/dev/null 2>&1; then
+    echo "ℹ️ Chuyển sang dự phòng HTTPS Tunnel (localhost.run)..."
+    rm -f /tmp/lhr_tunnel.log
+    nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -R 80:127.0.0.1:${APP_PORT} nokey@localhost.run > /tmp/lhr_tunnel.log 2>&1 &
+    for _ in $(seq 1 15); do
+        TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.lhr\.life' /tmp/lhr_tunnel.log | head -1 || true)
+        [ -n "$TUNNEL_URL" ] && break
+        sleep 1
+    done
+    TUNNEL_PROTO="HTTPS (localhost.run Fallback)"
 fi
 
 if [ -z "$TUNNEL_URL" ]; then
