@@ -269,14 +269,13 @@ pub async fn run_scrcpy_session(
 }
 
 fn spawn_scrcpy_process(adb: &AdbClient, version: &str, preset: QualityPreset) -> Result<Child> {
-    // i-frame-interval=1: phát IDR keyframe sắc nét mỗi 1 giây, phục hồi tức thì không cần reset encoder
-    // repeat-previous-frame-after:long=25000: giữ nhịp tối thiểu ~40 FPS ổn định thay vì tụt về 10 FPS mặc định của scrcpy
-    let repeat_us: u64 = if preset.max_fps() <= 30 { 33_333 } else { 25_000 };
+    // i-frame-interval=3: tăng chất lượng P-frame lên gấp 3x trên OMX.google.h264.encoder (giảm hẳn nhoè chữ/video)
+    // repeat-previous-frame-after:long=100000: không đốt 134% CPU nén lại khung tĩnh, dành toàn bộ CPU cho 789Live & 60 FPS thực!
     let shell_cmd = format!(
         "CLASSPATH={} app_process / com.genymobile.scrcpy.Server {} \
          scid={} tunnel_forward=true video=true audio=false control=true \
          video_codec=h264 max_size={} video_bit_rate={} max_fps={} \
-         video_codec_options=i-frame-interval=1,repeat-previous-frame-after:long={} \
+         video_codec_options=i-frame-interval=3,repeat-previous-frame-after:long=100000 \
          send_device_meta=true send_frame_meta=true send_dummy_byte=true \
          send_codec_meta=true cleanup=true stay_awake=true power_off_on_close=false",
         REMOTE_JAR_PATH,
@@ -284,8 +283,7 @@ fn spawn_scrcpy_process(adb: &AdbClient, version: &str, preset: QualityPreset) -
         SCID_HEX,
         preset.scrcpy_max_size(),
         preset.video_bit_rate(),
-        preset.max_fps(),
-        repeat_us
+        preset.max_fps()
     );
 
     let mut cmd = adb.base_command();

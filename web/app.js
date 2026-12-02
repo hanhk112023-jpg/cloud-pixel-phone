@@ -321,7 +321,7 @@
       const fw = frame.displayWidth || frame.codedWidth || canvas.width;
       const fh = frame.displayHeight || frame.codedHeight || canvas.height;
       if (fw > 0 && fh > 0 && (canvas.width !== fw || canvas.height !== fh)) {
-        updateCanvasGeometry(fw, fh);
+        updateCanvasDimensions(fw, fh);
       }
       ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
       bumpClientFps();
@@ -1266,12 +1266,19 @@
         const dateStr = b.created_at_unix
           ? new Date(b.created_at_unix * 1000).toLocaleString('vi-VN')
           : '--';
+        const badges = [
+          sizeStr,
+          `${b.apk_count} APK`,
+          b.has_appdata ? 'Dữ liệu App' : null,
+          b.cloud_synced ? '☁️ Cloud' : null,
+          dateStr
+        ].filter(Boolean).join(' · ');
         const row = document.createElement('div');
         row.className = 'backup-item';
         row.innerHTML = `
           <div class="backup-info">
             <div class="backup-name">${escapeHtml(b.note || b.filename)}</div>
-            <div class="backup-meta mono">${sizeStr} · ${b.apk_count} APK · ${dateStr}</div>
+            <div class="backup-meta mono">${badges}</div>
           </div>
           <div class="backup-actions">
             <button class="b-restore" data-restore="${escapeHtml(b.filename)}">Khôi phục</button>
@@ -1287,7 +1294,7 @@
           const fname = btn.getAttribute('data-restore');
           btn.disabled = true;
           btn.textContent = 'Đang khôi phục...';
-          showToast(`Đang khôi phục ${fname}...`);
+          showToast(`Đang khôi phục APK & dữ liệu đăng nhập từ ${fname}...`);
           try {
             const resp = await fetch('/api/backups/restore', {
               method: 'POST',
@@ -1322,7 +1329,7 @@
     const btn = document.getElementById('btnCreateBackup');
     btn.disabled = true;
     btn.textContent = 'Đang sao lưu...';
-    showToast('Đang nén APK & dữ liệu /sdcard...');
+    showToast('Đang sao lưu dữ liệu đăng nhập App, APK, /sdcard & đồng bộ Cloud...');
     try {
       const resp = await fetch('/api/backups/create', {
         method: 'POST',

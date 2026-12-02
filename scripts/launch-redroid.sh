@@ -57,10 +57,12 @@ $SUDO modprobe ashmem_linux 2>/dev/null || true
 $SUDO modprobe binfmt_misc 2>/dev/null || true
 echo "✅ Kernel Binder + binfmt_misc sẵn sàng (kernel $(uname -r))!"
 
-# Độ phân giải + DPI tối ưu
+# Độ phân giải + DPI tối ưu (640x1408 chuẩn bội số 16 H.264, vừa sắc nét vừa nhẹ CPU SwiftShader)
 case "$RESOLUTION" in
     720x1600)
         RES_W=720; RES_H=1600; RES_DPI=320 ;;
+    640x1408)
+        RES_W=640; RES_H=1408; RES_DPI=280 ;;
     720x1280)
         RES_W=720; RES_H=1280; RES_DPI=280 ;;
     *)

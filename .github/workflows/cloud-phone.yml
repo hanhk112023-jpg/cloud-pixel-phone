@@ -27,11 +27,12 @@ on:
           - 'ROG Phone 3'
           - 'Samsung Galaxy S20'
       resolution:
-        description: 'Độ phân giải (720x1600 HD sắc nét cho iPhone Retina | 540x1200 nhẹ dữ liệu)'
+        description: 'Độ phân giải (640x1408 chuẩn H.264 nét mượt nhất cho iPhone | 720x1600 HD | 540x1200 nhẹ)'
         required: true
-        default: '720x1600'
+        default: '640x1408'
         type: choice
         options:
+          - '640x1408'
           - '720x1600'
           - '540x1200'
           - '720x1280'
@@ -90,7 +91,7 @@ jobs:
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       ROM_ENGINE: ${{ inputs.rom_engine || 'redroid-aosp11-arm' }}
       DEVICE_MODEL: ${{ inputs.device_model || 'Redmi K30 Pro' }}
-      RESOLUTION: ${{ inputs.resolution || '720x1600' }}
+      RESOLUTION: ${{ inputs.resolution || '640x1408' }}
       RUNNER_MODE: ${{ inputs.runner_mode || 'ubuntu-24.04-arm' }}
       AUTO_INSTALL_APK: ${{ inputs.auto_install_apk || 'https://drive.google.com/file/d/1HbMGychNYxYGPKA0x7ESXwmjX6xjcIKI/view?usp=drivesdk' }}
       DURATION_MINUTES: ${{ inputs.duration_minutes || '290' }}
