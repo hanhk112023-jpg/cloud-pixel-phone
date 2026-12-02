@@ -170,7 +170,7 @@ impl AppState {
         config: ServerConfig,
         control_tx: mpsc::Sender<ControlCommand>,
     ) -> Arc<Self> {
-        let (h264_tx, _) = broadcast::channel(64);
+        let (h264_tx, _) = broadcast::channel(256);
         let (jpeg_tx, _) = watch::channel(None);
         let (quality_tx, _) = watch::channel(QualityPreset::VnTurbo);
         let (clipboard_tx, _) = broadcast::channel(16);

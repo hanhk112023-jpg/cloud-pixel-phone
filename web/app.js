@@ -307,25 +307,68 @@
     return 'avc1.42e01f';
   }
 
+  let pendingVideoFrame = null;
+  let videoRafScheduled = false;
+  let lastVideoResetAt = 0;
+
+  function renderPendingVideoFrame() {
+    videoRafScheduled = false;
+    const frame = pendingVideoFrame;
+    if (!frame) return;
+    pendingVideoFrame = null;
+    try {
+      connectingOverlay.classList.add('hidden');
+      const fw = frame.displayWidth || frame.codedWidth || canvas.width;
+      const fh = frame.displayHeight || frame.codedHeight || canvas.height;
+      if (fw > 0 && fh > 0 && (canvas.width !== fw || canvas.height !== fh)) {
+        updateCanvasGeometry(fw, fh);
+      }
+      ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      bumpClientFps();
+    } finally {
+      frame.close();
+    }
+  }
+
+  function requestVideoResetThrottled() {
+    const now = performance.now();
+    if (now - lastVideoResetAt < 5000) return;
+    lastVideoResetAt = now;
+    sendQuickAction(11);
+  }
+
   function initWebCodecsDecoder(spsPps, w, h) {
     if (!('VideoDecoder' in window)) {
       hudCodec.textContent = 'Trình duyệt không hỗ trợ WebCodecs';
       return;
     }
     try {
+      if (pendingVideoFrame) {
+        try { pendingVideoFrame.close(); } catch (_) {}
+        pendingVideoFrame = null;
+      }
       if (videoDecoder) {
         try { videoDecoder.close(); } catch (_) {}
       }
       videoDecoder = new VideoDecoder({
         output: (frame) => {
-          connectingOverlay.classList.add('hidden');
-          ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
-          frame.close();
-          bumpClientFps();
+          // Giữ khung hình mới nhất để vẽ đúng nhịp VSync 60Hz (tránh giật/lệch nhịp FPS trên iPhone)
+          if (pendingVideoFrame) {
+            try { pendingVideoFrame.close(); } catch (_) {}
+          }
+          pendingVideoFrame = frame;
+          if (!videoRafScheduled) {
+            videoRafScheduled = true;
+            requestAnimationFrame(renderPendingVideoFrame);
+          }
         },
         error: () => {
           h264WaitingKeyframe = true;
-          sendQuickAction(11); // Yêu cầu IDR keyframe mới
+          // Chờ IDR tự nhiên mỗi 1 giây; chỉ reset nếu bộ giải mã bị đóng hoàn toàn
+          if (h264SpsPps && deviceW > 0 && deviceH > 0) {
+            setTimeout(() => initWebCodecsDecoder(h264SpsPps, deviceW, deviceH), 50);
+          }
+          requestVideoResetThrottled();
         }
       });
 
@@ -349,8 +392,10 @@
   function decodeH264Frame(isKey, ptsUs, payload) {
     if (!videoDecoder || !h264Configured || videoDecoder.state !== 'configured') return;
 
-    // Nếu hàng đợi decode vượt quá 2 khung (máy yếu / nghẽn mạng VN), xả bỏ để giữ 0-buffer latency
-    if (videoDecoder.decodeQueueSize > 2 && !isKey) {
+    // TUYỆT ĐỐI KHÔNG bỏ lẻ P-frame giữa GOP (sẽ làm nhoè/vỡ hình nặng cho tới IDR kế tiếp)!
+    // Chỉ xả hàng đợi khi quá tải nặng (>12 khung) và BẮT BUỘC đợi IDR keyframe sạch kế tiếp (1 giây)
+    if (videoDecoder.decodeQueueSize > 12 && !isKey) {
+      h264WaitingKeyframe = true;
       return;
     }
     if (h264WaitingKeyframe && !isKey) {
@@ -375,7 +420,7 @@
       videoDecoder.decode(chunk);
     } catch (_) {
       h264WaitingKeyframe = true;
-      sendQuickAction(11);
+      requestVideoResetThrottled();
     }
   }
 

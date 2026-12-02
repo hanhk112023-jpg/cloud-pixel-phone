@@ -94,37 +94,37 @@ impl QualityPreset {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::VnTurbo => "Siêu Mượt (VN Tối Ưu)",
-            Self::Balanced => "HD 720p (Cân Bằng)",
-            Self::Ultra => "FHD (Siêu Nét)",
-            Self::Saver => "Tiết Kiệm (4G / Cao Điểm)",
+            Self::VnTurbo => "Nét Mượt (VN 45FPS · 4M)",
+            Self::Balanced => "HD 60FPS (6 Mbps)",
+            Self::Ultra => "Siêu Nét (60FPS · 8.5M)",
+            Self::Saver => "Tiết Kiệm (30FPS · 1.8M)",
         }
     }
 
-    /// Chiều dài cạnh lớn nhất cho scrcpy-server (khớp 1:1 độ phân giải 540x1200 siêu mượt)
+    /// Chiều dài cạnh lớn nhất cho scrcpy-server (720x1600 HD sắc nét 1:1 cho màn hình Retina iPhone)
     pub fn scrcpy_max_size(&self) -> u32 {
         match self {
-            Self::VnTurbo => 1280,  // 540x1200 / 576x1280 native 1:1 cực nhẹ CPU & siêu mượt 60 FPS
-            Self::Balanced => 1600, // 720x1600 sắc nét
-            Self::Ultra => 1920,    // FHD sắc nét cao
-            Self::Saver => 960,     // 432x960 siêu nhẹ cho 4G yếu
+            Self::VnTurbo => 1600,  // 720x1600 sắc nét 1:1, 45 FPS ổn định không mờ chữ
+            Self::Balanced => 1600, // 720x1600 60 FPS
+            Self::Ultra => 1920,    // FHD siêu nét
+            Self::Saver => 1280,    // 540x1200 / 576x1280 nhẹ cho 4G yếu
         }
     }
 
-    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec (giảm nghẽn hàng đợi mạng & độ trễ khung hình)
+    /// Bitrate mục tiêu (bps) cho H.264 MediaCodec Baseline (đủ cao để tránh nhoè/vỡ hạt khi lướt & xem live)
     pub fn video_bit_rate(&self) -> u32 {
         match self {
-            Self::VnTurbo => 1_800_000,  // 1.8 Mbps siêu mượt 60 FPS, không tụt ping
-            Self::Balanced => 3_000_000, // 3.0 Mbps HD rõ nét
-            Self::Ultra => 5_000_000,    // 5.0 Mbps siêu nét
-            Self::Saver => 900_000,      // 900 Kbps tiết kiệm 4G
+            Self::VnTurbo => 4_000_000,  // 4.0 Mbps @ 45 FPS -> ~90 kbit/frame (gấp 3x độ nét cũ!)
+            Self::Balanced => 6_000_000, // 6.0 Mbps @ 60 FPS HD mượt nét
+            Self::Ultra => 8_500_000,    // 8.5 Mbps siêu nét
+            Self::Saver => 1_800_000,    // 1.8 Mbps @ 30 FPS tiết kiệm 4G
         }
     }
 
-    /// FPS tối đa
+    /// FPS mục tiêu ổn định (tránh vượt ngưỡng macroblocks/sec của OMX software encoder)
     pub fn max_fps(&self) -> u32 {
         match self {
-            Self::VnTurbo => 60,
+            Self::VnTurbo => 45,
             Self::Balanced => 60,
             Self::Ultra => 60,
             Self::Saver => 30,

@@ -139,8 +139,8 @@ pub async fn handle_stream_ws(socket: WebSocket, state: Arc<AppState>) {
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                         state.stats.write().dropped_frames += skipped;
+                        // Chờ IDR keyframe tự nhiên mỗi 1 giây — KHÔNG gọi TYPE_RESET_VIDEO vì sẽ phá hủy/tạo lại MediaCodec gây giật & nhoè!
                         waiting_for_keyframe = true;
-                        let _ = state.control_tx.try_send(ControlCommand::RequestKeyframe);
                     }
                     Err(_) => break,
                 }
