@@ -46,16 +46,16 @@ if [ -n "$WG_CONFIG_B64" ]; then
     $SUDO wg-quick up wg0 >/dev/null 2>&1 && echo "✅ WireGuard đã kết nối!" || true
 fi
 
-# 3. Nếu có HTTP Proxy thủ công (SG_PROXY) và chưa dùng VMess
-if [ -n "$SG_PROXY" ] && [ -z "$VMESS_JSON" ] && command -v adb >/dev/null 2>&1; then
-    if adb get-state 2>/dev/null | grep -q "device"; then
-        echo "🌐 Đang gắn HTTP Proxy ($SG_PROXY) vào Android..."
-        adb shell settings put global http_proxy "$SG_PROXY" || true
-        echo "✅ Đã áp dụng Proxy lên Android!"
-    fi
+# 3. Nếu có HTTP/SOCKS Proxy thủ công (SG_PROXY) và chưa dùng VMess -> kích hoạt qua /api/proxy (Transparent Kernel DNAT)
+if [ -n "$SG_PROXY" ] && [ -z "$VMESS_JSON" ]; then
+    echo "🌐 Đang kiểm tra & kích hoạt Transparent Proxy ($SG_PROXY) qua Rust API..."
+    curl -s -X POST "http://127.0.0.1:${APP_PORT}/api/proxy" \
+        -H "Content-Type: application/json" \
+        -d "{\"proxy\":\"${SG_PROXY}\"}" || true
+    echo ""
 fi
 
-# 4. Đảm bảo Transparent Kernel Proxy (iptables DNAT -> Xray :12345) luôn bật cho Redroid Docker!
+# 4. Đảm bảo Transparent Kernel Proxy (iptables DNAT -> Xray :12345 + chặn QUIC UDP/443) luôn bật cho Redroid Docker!
 if [ -n "$VMESS_JSON" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "ugcloud-android"; then
     VMESS_HOST=$(python3 -c 'import json,os; d=json.loads(os.environ["VMESS_JSON"]); print(d.get("host") or d.get("add") or "")' 2>/dev/null || true)
     GW_IP=$(ip -4 addr show docker0 2>/dev/null | awk '/inet /{split($2,a,"/"); print a[1]; exit}')
@@ -79,8 +79,10 @@ if [ -n "$VMESS_JSON" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -q
         $SUDO "$IPT" -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY
         $SUDO "$IPT" -C INPUT -s 172.17.0.0/16 -p tcp --dport 12345 -j ACCEPT 2>/dev/null || \
             $SUDO "$IPT" -I INPUT 1 -s 172.17.0.0/16 -p tcp --dport 12345 -j ACCEPT || true
+        $SUDO "$IPT" -C FORWARD -s 172.17.0.0/16 -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || \
+            $SUDO "$IPT" -I FORWARD 1 -s 172.17.0.0/16 -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable || true
         adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
-        echo "✅ Đã áp dụng Transparent Kernel Proxy (iptables DNAT -> ${GW_IP}:12345) & xóa http_proxy :0!"
+        echo "✅ Đã áp dụng Transparent Kernel Proxy (iptables DNAT -> ${GW_IP}:12345 + chặn QUIC) & xóa http_proxy :0!"
         $SUDO "$IPT" -t nat -L UG_XRAY -n || true
     fi
 fi

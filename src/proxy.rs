@@ -87,8 +87,75 @@ impl XrayManager {
     /// Phân tích cấu hình Shadowrocket JSON hoặc link `vmess://`, khởi chạy Xray-core và gắn vào Android
     pub async fn start_from_input(&self, raw_input: &str, adb: &AdbClient) -> Result<VmessProfile> {
         let profile = parse_vmess_input(raw_input)?;
-        let xray_bin = ensure_xray_binary().await?;
         let xray_cfg = build_xray_config(&profile);
+        self.start_with_xray_config(profile.clone(), xray_cfg, adb)
+            .await?;
+        Ok(profile)
+    }
+
+    /// Hỗ trợ Proxy thủ công HTTP / SOCKS5 (`ip:port`, `ip:port:user:pass`, `http://...`, `socks5://...`)
+    /// Kiểm tra sống trước khi áp dụng, sau đó chạy qua Xray Transparent Kernel DNAT (:12345) để 100% app không bị lỗi mạng!
+    pub async fn start_from_proxy_url(
+        &self,
+        raw_proxy: &str,
+        adb: &AdbClient,
+    ) -> Result<(VmessProfile, Option<Value>)> {
+        let parsed = parse_custom_proxy(raw_proxy)?;
+
+        // Kiểm tra proxy còn sống trước khi gắn để tránh chết mạng toàn máy như khi nhập proxy hỏng
+        let probe = Command::new("curl")
+            .args([
+                "-sS",
+                "-m",
+                "6",
+                "--proxy",
+                &parsed.curl_proxy_url(),
+                "https://ipinfo.io/json",
+            ])
+            .output()
+            .await
+            .context("Không thể kiểm tra kết nối Proxy")?;
+
+        let stdout = String::from_utf8_lossy(&probe.stdout).trim().to_string();
+        let ip_info = serde_json::from_str::<Value>(&stdout)
+            .ok()
+            .filter(|v| v.get("ip").and_then(|x| x.as_str()).is_some());
+
+        if !probe.status.success() || ip_info.is_none() {
+            let err_hint = String::from_utf8_lossy(&probe.stderr).trim().to_string();
+            anyhow::bail!(
+                "Proxy {}:{} không phản hồi hoặc sai mật khẩu ({}). Giữ nguyên mạng hiện tại để tránh mất kết nối!",
+                parsed.host,
+                parsed.port,
+                if err_hint.is_empty() { "timeout" } else { &err_hint }
+            );
+        }
+
+        let profile = VmessProfile {
+            title: format!("{} {}:{}", parsed.scheme.to_uppercase(), parsed.host, parsed.port),
+            address: parsed.host.clone(),
+            port: parsed.port,
+            user_id: String::new(),
+            alter_id: 0,
+            security: parsed.scheme.clone(),
+            network: parsed.scheme.clone(),
+            ws_host: String::new(),
+            ws_path: String::new(),
+            tls: false,
+        };
+        let xray_cfg = build_custom_proxy_xray_config(&parsed);
+        self.start_with_xray_config(profile.clone(), xray_cfg, adb)
+            .await?;
+        Ok((profile, ip_info))
+    }
+
+    async fn start_with_xray_config(
+        &self,
+        profile: VmessProfile,
+        xray_cfg: Value,
+        adb: &AdbClient,
+    ) -> Result<()> {
+        let xray_bin = ensure_xray_binary().await?;
 
         tokio::fs::write(XRAY_CONFIG_PATH, serde_json::to_string_pretty(&xray_cfg)?)
             .await
@@ -101,8 +168,8 @@ impl XrayManager {
         }
 
         info!(
-            "Khởi chạy Xray VMess '{}' -> {}:{} (ws={}, path={})",
-            profile.title, profile.address, profile.port, profile.ws_host, profile.ws_path
+            "Khởi chạy Xray '{}' -> {}:{} (proto={}, path={})",
+            profile.title, profile.address, profile.port, profile.network, profile.ws_path
         );
 
         let child = Command::new(&xray_bin)
@@ -128,8 +195,8 @@ impl XrayManager {
         }
 
         if adb.is_device_ready().await {
-            // CÁCH 1 (TỐT NHẤT CHO REDROID): Transparent Proxy tầng nhân Linux (iptables REDIRECT -> dokodemo-door:12345)
-            // -> 100% mọi app (kể cả app bỏ qua/chặn http_proxy như 789Live, game Unity, raw TCP) đều đi qua IP VMess vô hình!
+            // CÁCH 1 (TỐT NHẤT CHO REDROID): Transparent Proxy tầng nhân Linux (iptables DNAT -> dokodemo-door:12345)
+            // -> 100% mọi app (kể cả app bỏ qua/chặn http_proxy như 789Live, game Unity, raw TCP) đều đi qua IP vô hình!
             let eth0_out = match adb.run(&["shell", "ip addr show eth0"], 3).await {
                 Ok((true, out, _)) => out,
                 Ok((false, out, err)) => format!("eth0_err:{} {}", err, out),
@@ -141,16 +208,16 @@ impl XrayManager {
                 let (ok, detail) = setup_redroid_transparent_proxy(&profile.address).await;
                 if ok {
                     *self.transparent_status.lock().await =
-                        format!("active (iptables REDIRECT -> :{})", XRAY_TPROXY_PORT);
+                        format!("active (iptables DNAT -> :{} + no-QUIC)", XRAY_TPROXY_PORT);
                     // Xóa sạch global http_proxy để app chống proxy (anti-proxy/OBS_SEC) không phát hiện!
                     let _ = adb
                         .run(&["shell", "settings", "put", "global", "http_proxy", ":0"], 4)
                         .await;
                     info!(
-                        "Đã bật Transparent Kernel Proxy (iptables -> Xray :{}) cho toàn bộ Redroid Android!",
+                        "Đã bật Transparent Kernel Proxy (iptables DNAT -> Xray :{}) cho toàn bộ Redroid Android!",
                         XRAY_TPROXY_PORT
                     );
-                    return Ok(profile);
+                    return Ok(());
                 } else {
                     *self.transparent_status.lock().await = format!("iptables_failed: {}", detail);
                 }
@@ -210,7 +277,7 @@ impl XrayManager {
                 .await
             {
                 info!(
-                    "Đã gắn VMess HTTP Proxy ({}) vào Android thành công!",
+                    "Đã gắn HTTP Proxy ({}) vào Android thành công!",
                     proxy_addr
                 );
             } else {
@@ -218,7 +285,7 @@ impl XrayManager {
             }
         }
 
-        Ok(profile)
+        Ok(())
     }
 }
 
@@ -416,8 +483,173 @@ pub fn build_xray_config(p: &VmessProfile) -> Value {
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomProxy {
+    pub scheme: String, // "http" hoặc "socks"
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    pub pass: Option<String>,
+}
+
+impl CustomProxy {
+    pub fn curl_proxy_url(&self) -> String {
+        let proto = if self.scheme == "socks" {
+            "socks5h"
+        } else {
+            "http"
+        };
+        match (&self.user, &self.pass) {
+            (Some(u), Some(p)) if !u.is_empty() => {
+                format!("{}://{}:{}@{}:{}", proto, u, p, self.host, self.port)
+            }
+            _ => format!("{}://{}:{}", proto, self.host, self.port),
+        }
+    }
+}
+
+/// Phân tích chuỗi proxy thủ công: `ip:port`, `ip:port:user:pass`, `http://[user:pass@]host:port`, `socks5://[user:pass@]host:port`
+pub fn parse_custom_proxy(raw: &str) -> Result<CustomProxy> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("Địa chỉ Proxy đang trống");
+    }
+
+    let (scheme, rest) = if let Some(s) = trimmed.strip_prefix("socks5h://") {
+        ("socks".to_string(), s)
+    } else if let Some(s) = trimmed.strip_prefix("socks5://") {
+        ("socks".to_string(), s)
+    } else if let Some(s) = trimmed.strip_prefix("socks://") {
+        ("socks".to_string(), s)
+    } else if let Some(s) = trimmed.strip_prefix("https://") {
+        ("http".to_string(), s)
+    } else if let Some(s) = trimmed.strip_prefix("http://") {
+        ("http".to_string(), s)
+    } else {
+        ("http".to_string(), trimmed)
+    };
+
+    let rest = rest.trim_end_matches('/');
+
+    // Dạng user:pass@host:port
+    if let Some((auth, hostport)) = rest.rsplit_once('@') {
+        let (host, port_s) = hostport
+            .rsplit_once(':')
+            .context("Thiếu cổng (:port) trong địa chỉ Proxy")?;
+        let port: u16 = port_s.parse().context("Cổng Proxy không hợp lệ")?;
+        let (u, p) = auth
+            .split_once(':')
+            .map(|(a, b)| (Some(a.to_string()), Some(b.to_string())))
+            .unwrap_or((Some(auth.to_string()), Some(String::new())));
+        if host.trim().is_empty() {
+            anyhow::bail!("Thiếu IP/Host của Proxy");
+        }
+        return Ok(CustomProxy {
+            scheme,
+            host: host.trim().to_string(),
+            port,
+            user: u,
+            pass: p,
+        });
+    }
+
+    // Dạng ip:port:user:pass hoặc ip:port
+    let parts: Vec<&str> = rest.split(':').collect();
+    if parts.len() == 2 {
+        let host = parts[0].trim();
+        let port: u16 = parts[1].trim().parse().context("Cổng Proxy không hợp lệ")?;
+        if host.is_empty() {
+            anyhow::bail!("Thiếu IP/Host của Proxy");
+        }
+        return Ok(CustomProxy {
+            scheme,
+            host: host.to_string(),
+            port,
+            user: None,
+            pass: None,
+        });
+    } else if parts.len() == 4 {
+        let host = parts[0].trim();
+        let port: u16 = parts[1].trim().parse().context("Cổng Proxy không hợp lệ")?;
+        if host.is_empty() {
+            anyhow::bail!("Thiếu IP/Host của Proxy");
+        }
+        return Ok(CustomProxy {
+            scheme,
+            host: host.to_string(),
+            port,
+            user: Some(parts[2].to_string()),
+            pass: Some(parts[3].to_string()),
+        });
+    }
+
+    anyhow::bail!("Định dạng Proxy không hợp lệ (hỗ trợ ip:port, ip:port:user:pass, http://..., socks5://...)")
+}
+
+pub fn build_custom_proxy_xray_config(p: &CustomProxy) -> Value {
+    let mut server = json!({
+        "address": p.host,
+        "port": p.port
+    });
+    if let (Some(u), Some(pass)) = (&p.user, &p.pass) {
+        if !u.is_empty() {
+            server["users"] = json!([{
+                "user": u,
+                "pass": pass
+            }]);
+        }
+    }
+
+    json!({
+        "log": { "loglevel": "warning" },
+        "inbounds": [
+            {
+                "tag": "http-in",
+                "listen": "0.0.0.0",
+                "port": XRAY_HTTP_PORT,
+                "protocol": "http",
+                "settings": { "allowTransparent": false }
+            },
+            {
+                "tag": "socks-in",
+                "listen": "0.0.0.0",
+                "port": XRAY_SOCKS_PORT,
+                "protocol": "socks",
+                "settings": { "udp": true }
+            },
+            {
+                "tag": "tproxy-in",
+                "listen": "0.0.0.0",
+                "port": XRAY_TPROXY_PORT,
+                "protocol": "dokodemo-door",
+                "settings": {
+                    "network": "tcp,udp",
+                    "followRedirect": true
+                },
+                "sniffing": {
+                    "enabled": true,
+                    "destOverride": ["http", "tls", "quic"]
+                }
+            }
+        ],
+        "outbounds": [
+            {
+                "tag": "proxy-out",
+                "protocol": p.scheme,
+                "settings": {
+                    "servers": [server]
+                }
+            },
+            {
+                "tag": "direct",
+                "protocol": "freedom"
+            }
+        ]
+    })
+}
+
 /// Chuyển hướng trong suốt 100% lưu lượng TCP từ container Redroid (172.17.0.0/16) vào Xray dokodemo-door:12345
-/// Dùng DNAT --to-destination <docker0_ip>:12345 thay cho REDIRECT vì Azure kernel thiếu module xt_REDIRECT nhưng luôn có nf_nat DNAT (Docker dùng sẵn)
+/// Đồng thời chặn UDP/443 (QUIC HTTP/3) trên FORWARD để Cronet/Chrome tự rơi về TCP/443 đi qua Xray, không rò rỉ IP máy chủ Mỹ!
 async fn setup_redroid_transparent_proxy(vmess_host: &str) -> (bool, String) {
     let safe_host: String = vmess_host
         .chars()
@@ -453,6 +685,8 @@ while $IPT -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; 
 $IPT -t nat -I PREROUTING 1 -s 172.17.0.0/16 -p tcp -j UG_XRAY || exit 1
 $IPT -C INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || \
   $IPT -I INPUT 1 -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT || true
+$IPT -C FORWARD -s 172.17.0.0/16 -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || \
+  $IPT -I FORWARD 1 -s 172.17.0.0/16 -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable || true
 "#,
         host = safe_host,
         port = XRAY_TPROXY_PORT
@@ -475,6 +709,7 @@ while $IPT -t nat -D PREROUTING -s 172.17.0.0/16 -p tcp -j UG_XRAY 2>/dev/null; 
 $IPT -t nat -F UG_XRAY 2>/dev/null || true
 $IPT -t nat -X UG_XRAY 2>/dev/null || true
 $IPT -D INPUT -s 172.17.0.0/16 -p tcp --dport {port} -j ACCEPT 2>/dev/null || true
+while $IPT -D FORWARD -s 172.17.0.0/16 -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null; do :; done
 "#,
         port = XRAY_TPROXY_PORT
     );
@@ -510,23 +745,31 @@ async fn ensure_xray_binary() -> Result<String> {
         }
     }
 
-    info!("Chưa thấy xray-core — đang tải nhanh Xray-linux-64 từ GitHub Releases...");
+    let xray_zip_name = if std::env::consts::ARCH == "aarch64" {
+        "Xray-linux-arm64-v8a.zip"
+    } else {
+        "Xray-linux-64.zip"
+    };
+    let dl_url = format!(
+        "https://github.com/XTLS/Xray-core/releases/latest/download/{}",
+        xray_zip_name
+    );
+
+    info!(
+        "Chưa thấy xray-core — đang tải nhanh {} từ GitHub Releases...",
+        xray_zip_name
+    );
     let dl_dir = "/tmp/xray";
     tokio::fs::create_dir_all(dl_dir).await?;
     let zip_path = "/tmp/xray/xray.zip";
 
     let st = Command::new("curl")
-        .args([
-            "-fsSL",
-            "-o",
-            zip_path,
-            "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip",
-        ])
+        .args(["-fsSL", "-o", zip_path, &dl_url])
         .status()
         .await
         .context("Không tải được Xray-core")?;
     if !st.success() {
-        anyhow::bail!("Tải Xray-core thất bại");
+        anyhow::bail!("Tải {} thất bại", xray_zip_name);
     }
 
     let uz = Command::new("unzip")
@@ -578,5 +821,27 @@ mod tests {
             cfg["outbounds"][0]["streamSettings"]["wsSettings"]["headers"]["Host"],
             "cdn.example.net"
         );
+    }
+
+    #[test]
+    fn test_parse_custom_proxy_formats() {
+        let p1 = parse_custom_proxy("1.2.3.4:8080").unwrap();
+        assert_eq!(p1.scheme, "http");
+        assert_eq!(p1.host, "1.2.3.4");
+        assert_eq!(p1.port, 8080);
+        assert_eq!(p1.curl_proxy_url(), "http://1.2.3.4:8080");
+
+        let p2 = parse_custom_proxy("1.2.3.4:1080:alice:secret").unwrap();
+        assert_eq!(p2.user.as_deref(), Some("alice"));
+        assert_eq!(p2.pass.as_deref(), Some("secret"));
+        assert_eq!(p2.curl_proxy_url(), "http://alice:secret@1.2.3.4:1080");
+
+        let p3 = parse_custom_proxy("socks5://bob:pw@5.6.7.8:1080").unwrap();
+        assert_eq!(p3.scheme, "socks");
+        assert_eq!(p3.curl_proxy_url(), "socks5h://bob:pw@5.6.7.8:1080");
+
+        let cfg = build_custom_proxy_xray_config(&p3);
+        assert_eq!(cfg["outbounds"][0]["protocol"], "socks");
+        assert_eq!(cfg["outbounds"][0]["settings"]["servers"][0]["port"], 1080);
     }
 }

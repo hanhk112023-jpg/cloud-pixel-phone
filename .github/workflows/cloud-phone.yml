@@ -58,11 +58,12 @@ on:
         required: false
         default: ''
       runner_mode:
-        description: 'Máy chủ chạy (ubuntu-latest = GitHub miễn phí | self-hosted = VPS Singapore Ping 25ms)'
+        description: 'Máy chủ chạy (ubuntu-24.04-arm = ARM64 thuần mượt nhất & không bị app chặn x86 | ubuntu-latest = x86_64)'
         required: true
-        default: 'ubuntu-latest'
+        default: 'ubuntu-24.04-arm'
         type: choice
         options:
+          - 'ubuntu-24.04-arm'
           - 'ubuntu-latest'
           - 'self-hosted'
 
@@ -73,9 +74,9 @@ concurrency:
 
 jobs:
   launch-phone:
-    name: ⚡ UGCloud Redroid AOSP (ARM64 · Sẵn Chrome · 60FPS 24/7)
+    name: ⚡ UGCloud Redroid ARM64 Native (0% Emulation · 60FPS 24/7)
     if: ${{ github.event_name == 'workflow_dispatch' || vars.AUTO_24_7 != 'false' }}
-    runs-on: ${{ inputs.runner_mode || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner_mode || 'ubuntu-24.04-arm' }}
     timeout-minutes: 360
     permissions: write-all
 
@@ -90,6 +91,7 @@ jobs:
       ROM_ENGINE: ${{ inputs.rom_engine || 'redroid-aosp11-arm' }}
       DEVICE_MODEL: ${{ inputs.device_model || 'Redmi K30 Pro' }}
       RESOLUTION: ${{ inputs.resolution || '540x1200' }}
+      RUNNER_MODE: ${{ inputs.runner_mode || 'ubuntu-24.04-arm' }}
       AUTO_INSTALL_APK: ${{ inputs.auto_install_apk || 'https://drive.google.com/file/d/1HbMGychNYxYGPKA0x7ESXwmjX6xjcIKI/view?usp=drivesdk' }}
       DURATION_MINUTES: ${{ inputs.duration_minutes || '290' }}
       ANDROID_HOME: /opt/android-sdk
@@ -111,22 +113,26 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$BACKUP_DIR" "$REDROID_DATA_DIR"
           mkdir -p target/release
 
-          # Gắn platform-tools có sẵn trên runner hoặc cài nhanh adb
+          ARCH_TAG="amd64"
+          case "$(uname -m)" in aarch64|arm64) ARCH_TAG="arm64" ;; esac
+          echo "🖥️ Host Architecture: $(uname -m) (tag: ${ARCH_TAG})"
+
+          # Gắn platform-tools có sẵn trên runner hoặc cài nhanh adb + unzip
           if [ -x /usr/local/lib/android/sdk/platform-tools/adb ]; then
             echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
-          elif ! command -v adb >/dev/null 2>&1; then
+          elif ! command -v adb >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends android-tools-adb >/dev/null
+            sudo apt-get install -y -qq --no-install-recommends android-tools-adb unzip >/dev/null
           fi
 
-          # Tải song song Rust binary prebuilt + scrcpy-server v3.1 + cloudflared
+          # Tải song song Rust binary prebuilt theo đúng kiến trúc + scrcpy-server v3.1 + cloudflared
           (
-            BIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/engine-latest/cloud-pixel-phone-linux-amd64"
+            BIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/engine-latest/cloud-pixel-phone-linux-${ARCH_TAG}"
             if curl -fsSL -H "Authorization: token ${GITHUB_TOKEN}" -o target/release/cloud-pixel-phone "$BIN_URL" 2>/dev/null; then
               chmod +x target/release/cloud-pixel-phone
-              echo "✅ Đã tải binary Rust prebuilt trong <1 giây ($(ls -lh target/release/cloud-pixel-phone | awk '{print $5}'))!"
+              echo "✅ Đã tải binary Rust prebuilt (${ARCH_TAG}) trong <1 giây ($(ls -lh target/release/cloud-pixel-phone | awk '{print $5}'))!"
             else
-              echo "ℹ️ Chưa có prebuilt binary — đang biên dịch Rust release..."
+              echo "ℹ️ Chưa có prebuilt binary (${ARCH_TAG}) — đang biên dịch Rust release..."
               cargo build --release
             fi
           ) &
@@ -143,7 +149,7 @@ jobs:
           (
             if [ ! -x /usr/local/bin/cloudflared ]; then
               sudo curl -fsSL -o /usr/local/bin/cloudflared \
-                https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+                "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH_TAG}"
               sudo chmod +x /usr/local/bin/cloudflared
             fi
           ) &
@@ -151,12 +157,12 @@ jobs:
 
           wait "$PID_BIN" "$PID_SCRCPY" "$PID_CF"
 
-      - name: 🚀 Khởi chạy Redroid AOSP Siêu Mượt (ARM64 + Sẵn Chrome + App Drive) & Web UGPhone
+      - name: 🚀 Khởi chạy Redroid ARM64 Native (Sẵn Via Browser + App Drive) & Web UGPhone
         run: |
           export PATH="/usr/local/lib/android/sdk/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
 
           # 1. Mở Web UGPhone + Rust Engine + Cloudflare Tunnel NGAY LẬP TỨC
-          export SERVER_NODE="Redroid AOSP · ${RESOLUTION}"
+          export SERVER_NODE="Redroid ARM64 · ${RESOLUTION}"
           bash scripts/tunnel.sh
 
           # 2. Khởi chạy ROM Redroid AOSP Pure (KHÔNG Google Pixel, KHÔNG Play Services bloatware!)
@@ -167,7 +173,7 @@ jobs:
 
             if bash scripts/launch-redroid.sh "$REDROID_VER" "$DEVICE_MODEL" "$RESOLUTION" "$AUTO_INSTALL_APK"; then
               ANDROID_STARTED=1
-              echo "✅ Đã khởi động thành công Redroid Android ${REDROID_VER} (Native Container · ARM64 + Chrome)!"
+              echo "✅ Đã khởi động thành công Redroid Android ${REDROID_VER} (Native Container · ARM64 + Via Browser)!"
             else
               echo "⚠️ Redroid không khả dụng trên kernel này — tự động chuyển sang Fallback AOSP Pure KVM!"
             fi
@@ -186,7 +192,7 @@ jobs:
             bash scripts/setup-pixel-props.sh "$AUTO_INSTALL_APK"
           fi
 
-          # 4. Tự động kích hoạt IP Việt Nam (VMESS_JSON) / Proxy cho Android 10
+          # 4. Tự động kích hoạt IP Việt Nam (VMESS_JSON) / Proxy cho Android
           bash scripts/setup-singapore-ip.sh "${SG_PROXY:-}" || true
 
           # 5. Tự động khôi phục dữ liệu sao lưu (APK & /sdcard) từ phiên trước
@@ -201,7 +207,7 @@ jobs:
         if: always()
         run: |
           export PATH="/usr/local/lib/android/sdk/platform-tools:$ANDROID_SDK_ROOT/platform-tools:$PATH"
-          bash scripts/backup-data.sh "Auto Backup Android 10 24/7 Handoff" || true
+          bash scripts/backup-data.sh "Auto Backup ARM64 24/7 Handoff" || true
 
       - name: ☁️ Lưu bản sao lưu lên GitHub Actions Artifact (30 ngày)
         if: always()
@@ -221,7 +227,7 @@ jobs:
               -H "Authorization: token ${PAT_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/cloud-phone.yml/dispatches" \
-              -d "{\"ref\":\"main\",\"inputs\":{\"rom_engine\":\"${ROM_ENGINE}\",\"device_model\":\"${DEVICE_MODEL}\",\"resolution\":\"${RESOLUTION}\",\"duration_minutes\":\"${DURATION_MINUTES}\",\"enable_24_7\":\"true\",\"auto_restore_backup\":\"true\"}}" \
+              -d "{\"ref\":\"main\",\"inputs\":{\"rom_engine\":\"${ROM_ENGINE}\",\"device_model\":\"${DEVICE_MODEL}\",\"resolution\":\"${RESOLUTION}\",\"runner_mode\":\"${RUNNER_MODE}\",\"duration_minutes\":\"${DURATION_MINUTES}\",\"enable_24_7\":\"true\",\"auto_restore_backup\":\"true\"}}" \
               && echo "✅ Đã kích hoạt phiên 24/7 kế tiếp thành công!" \
               || echo "⚠️ Không thể dispatch bằng PAT_TOKEN — lịch cron 5 giờ tự động sẽ tiếp quản."
           else

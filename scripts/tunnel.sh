@@ -69,8 +69,10 @@ echo "============================================================"
 echo "🌐 [4/4] Khởi động Cloudflare Quick Tunnel (QUIC ưu tiên cho IP VN)"
 echo "============================================================"
 if [ ! -x /usr/local/bin/cloudflared ]; then
+    CF_ARCH="amd64"
+    case "$(uname -m)" in aarch64|arm64) CF_ARCH="arm64" ;; esac
     $SUDO curl -fsSL -o /usr/local/bin/cloudflared \
-        https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}"
     $SUDO chmod +x /usr/local/bin/cloudflared
 fi
 

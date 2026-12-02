@@ -67,18 +67,23 @@ case "$RESOLUTION" in
         RES_W=540; RES_H=1200; RES_DPI=240 ;;
 esac
 
-# Hồ sơ thiết bị mượt không phải Google Pixel
+# Hồ sơ thiết bị thật mượt (không Google Pixel, không lộ redroid/x86)
 case "$DEVICE_MODEL" in
     *"OnePlus"*)
-        PROP_BRAND="OnePlus"; PROP_MFG="OnePlus"; PROP_DEVICE="OnePlus8Pro"; PROP_MODEL="IN2023"; PROP_NAME="OnePlus8Pro" ;;
+        PROP_BRAND="OnePlus"; PROP_MFG="OnePlus"; PROP_DEVICE="OnePlus8Pro"; PROP_MODEL="IN2023"; PROP_NAME="OnePlus8Pro"
+        PROP_FP="OnePlus/OnePlus8Pro_EEA/OnePlus8Pro:11/RP1A.201005.001/2110091917:user/release-keys" ;;
     *"ROG"*)
-        PROP_BRAND="asus"; PROP_MFG="asus"; PROP_DEVICE="ASUS_I003D"; PROP_MODEL="ASUS_I003D"; PROP_NAME="WW_I003D" ;;
+        PROP_BRAND="asus"; PROP_MFG="asus"; PROP_DEVICE="ASUS_I003D"; PROP_MODEL="ASUS_I003D"; PROP_NAME="WW_I003D"
+        PROP_FP="asus/WW_I003D/ASUS_I003D:11/RKQ1.200710.002/18.0410.2109.172-0:user/release-keys" ;;
     *"Samsung"*|*"Galaxy"*)
-        PROP_BRAND="samsung"; PROP_MFG="samsung"; PROP_DEVICE="x1q"; PROP_MODEL="SM-G981B"; PROP_NAME="x1qxx" ;;
+        PROP_BRAND="samsung"; PROP_MFG="samsung"; PROP_DEVICE="x1q"; PROP_MODEL="SM-G981B"; PROP_NAME="x1qxx"
+        PROP_FP="samsung/x1qxx/x1q:11/RP1A.200720.012/G981BXXSCDUI5:user/release-keys" ;;
     *)
-        PROP_BRAND="Redmi"; PROP_MFG="Xiaomi"; PROP_DEVICE="lmi"; PROP_MODEL="Redmi_K30_Pro"; PROP_NAME="lmi" ;;
+        PROP_BRAND="Redmi"; PROP_MFG="Xiaomi"; PROP_DEVICE="lmi"; PROP_MODEL="M2001J11E"; PROP_NAME="lmi"
+        PROP_FP="Redmi/lmi/lmi:11/RKQ1.200826.002/V12.5.4.0.RJKCNXM:user/release-keys" ;;
 esac
 
+HOST_ARCH="$(uname -m)"
 GPU_MODE="guest"
 GPU_DOCKER_ARGS=()
 if [ -e /dev/dri/renderD128 ]; then
@@ -86,14 +91,17 @@ if [ -e /dev/dri/renderD128 ]; then
     GPU_DOCKER_ARGS+=(--device /dev/dri:/dev/dri)
     echo "🎮 Phát hiện GPU phần cứng (/dev/dri) — kích hoạt Redroid GPU Host 60-120 FPS!"
 else
-    echo "⚡ Chế độ Redroid Native Container (0% QEMU overhead · ${RES_W}x${RES_H}@${RES_DPI}dpi · 60 FPS)"
+    echo "⚡ Chế độ Redroid Native Container (${HOST_ARCH} · 0% QEMU overhead · ${RES_W}x${RES_H}@${RES_DPI}dpi · 60 FPS)"
 fi
 
 BASE_IMAGE="redroid/redroid:${REDROID_VER}-latest"
 RUN_IMAGE="$BASE_IMAGE"
 USE_NDK=0
 
-if [ "$ENABLE_ARM" = "auto" ]; then
+if [ "$HOST_ARCH" = "aarch64" ] || [ "$HOST_ARCH" = "arm64" ]; then
+    echo "🚀 Phát hiện CPU ARM64 thuần (${HOST_ARCH}) — chạy trực tiếp Redroid ARM64 Native (0% dịch mã, không có x86 ABI)!"
+    USE_NDK=0
+elif [ "$ENABLE_ARM" = "auto" ]; then
     if [ "$REDROID_VER" = "11.0.0" ] || [ "$REDROID_VER" = "12.0.0" ]; then
         USE_NDK=1
     fi
@@ -102,7 +110,7 @@ elif [ "$ENABLE_ARM" = "1" ] || [ "$ENABLE_ARM" = "true" ]; then
 fi
 
 echo "============================================================"
-echo "📥 [2/5] Tải ROM AOSP thuần ${BASE_IMAGE} & Tích hợp ARM64/ARMv7 (${DEVICE_MODEL})"
+echo "📥 [2/5] Tải ROM AOSP thuần ${BASE_IMAGE} (${HOST_ARCH} · ${DEVICE_MODEL})"
 echo "============================================================"
 $SUDO mkdir -p "$DATA_DIR"
 $SUDO docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
@@ -145,10 +153,11 @@ EOF
 fi
 
 if [ "$USE_NDK" -eq 1 ]; then
+    # Ẩn x86 khỏi Build.SUPPORTED_ABIS để các app kiểm tra giả lập (như 789Live checkEmulator()) không báo lỗi mạng giả!
     ARM_BOOT_ARGS+=(
-        "ro.product.cpu.abilist=x86_64,arm64-v8a,x86,armeabi-v7a,armeabi"
-        "ro.product.cpu.abilist64=x86_64,arm64-v8a"
-        "ro.product.cpu.abilist32=x86,armeabi-v7a,armeabi"
+        "ro.product.cpu.abilist=arm64-v8a,armeabi-v7a,armeabi"
+        "ro.product.cpu.abilist64=arm64-v8a"
+        "ro.product.cpu.abilist32=armeabi-v7a,armeabi"
         "ro.dalvik.vm.isa.arm=x86"
         "ro.dalvik.vm.isa.arm64=x86_64"
         "ro.enable.native.bridge.exec=1"
@@ -184,6 +193,27 @@ $SUDO docker run -itd --rm --privileged \
     "ro.product.manufacturer=${PROP_MFG}" \
     "ro.product.device=${PROP_DEVICE}" \
     "ro.product.name=${PROP_NAME}" \
+    "ro.product.system.model=${PROP_MODEL}" \
+    "ro.product.system.brand=${PROP_BRAND}" \
+    "ro.product.system.manufacturer=${PROP_MFG}" \
+    "ro.product.system.device=${PROP_DEVICE}" \
+    "ro.product.system.name=${PROP_NAME}" \
+    "ro.product.vendor.model=${PROP_MODEL}" \
+    "ro.product.vendor.brand=${PROP_BRAND}" \
+    "ro.product.vendor.manufacturer=${PROP_MFG}" \
+    "ro.product.vendor.device=${PROP_DEVICE}" \
+    "ro.product.vendor.name=${PROP_NAME}" \
+    "ro.product.odm.model=${PROP_MODEL}" \
+    "ro.product.odm.brand=${PROP_BRAND}" \
+    "ro.product.odm.manufacturer=${PROP_MFG}" \
+    "ro.product.odm.device=${PROP_DEVICE}" \
+    "ro.product.odm.name=${PROP_NAME}" \
+    "ro.build.fingerprint=${PROP_FP}" \
+    "ro.system.build.fingerprint=${PROP_FP}" \
+    "ro.vendor.build.fingerprint=${PROP_FP}" \
+    "ro.build.tags=release-keys" \
+    "ro.build.type=user" \
+    "ro.serialno=8a4f2c91e7b3" \
     "ro.secure=0" \
     "ro.adb.secure=0" \
     "${ARM_BOOT_ARGS[@]}"
@@ -239,6 +269,8 @@ $ADB shell settings put secure lockscreen.disabled 1 || true
 $ADB shell locksettings set-disabled true 2>/dev/null || true
 $ADB shell wm dismiss-keyguard 2>/dev/null || true
 $ADB shell setprop persist.sys.timezone Asia/Ho_Chi_Minh 2>/dev/null || true
+$ADB shell dumpsys battery set level 98 2>/dev/null || true
+$ADB shell dumpsys battery set status 2 2>/dev/null || true
 $ADB shell input keyevent 3 || true
 
 echo "📱 Thông tin ROM thực tế:"
@@ -248,7 +280,7 @@ echo "   ABI     : $($ADB shell getprop ro.product.cpu.abilist | tr -d '\r')"
 echo "   Screen  : $($ADB shell wm size | tr -d '\r')"
 
 echo "============================================================"
-echo "🌐 [5/5] Cài sẵn trình duyệt Chrome (Cromite x64) & App yêu cầu"
+echo "🌐 [5/5] Cài sẵn trình duyệt Via Browser (Chromium WebView siêu nhẹ) & App yêu cầu"
 echo "============================================================"
 
 # Chuyển đổi link Google Drive sang link tải thẳng confirm=t
@@ -267,21 +299,15 @@ normalize_apk_url() {
     fi
 }
 
-# 1. Cài sẵn Cromite (Chromium / Chrome x86_64 native siêu mượt) nếu máy chưa có
-if ! $ADB shell pm list packages | grep -qE 'org\.cromite\.cromite|com\.android\.chrome'; then
-    echo "🌐 Đang tải & cài sẵn trình duyệt Chrome (Cromite x86_64 native)..."
-    AUTH_HDR=()
-    [ -n "${GITHUB_TOKEN:-}" ] && AUTH_HDR=(-H "Authorization: token ${GITHUB_TOKEN}")
-    CHROME_URL=$(curl -fsSL "${AUTH_HDR[@]}" "https://api.github.com/repos/uazo/cromite/releases?per_page=1" 2>/dev/null | \
-        grep -oE 'https://github\.com/uazo/cromite/releases/download/[^"]+x64_ChromePublic\.apk' | head -1 || true)
-    if [ -n "$CHROME_URL" ]; then
-        TMP_CHROME="/tmp/cromite_x64.apk"
-        if curl -fsSL -L -o "$TMP_CHROME" "$CHROME_URL"; then
-            $ADB install -r -g "$TMP_CHROME" && echo "✅ Đã cài xong trình duyệt Chrome (Cromite x64)!" || echo "⚠️ Cài Chrome gặp cảnh báo."
-            rm -f "$TMP_CHROME"
-        fi
+# 1. Cài sẵn Via Browser (nhẹ ~4MB, dùng System WebView 125 siêu mượt, KHÔNG crash ashmem trên Redroid 11!)
+if ! $ADB shell pm list packages | grep -qE 'mark\.via\.gp|com\.android\.chrome'; then
+    echo "🌐 Đang tải & cài sẵn trình duyệt Via Browser (siêu nhẹ, không crash WebView)..."
+    TMP_BROWSER="/tmp/via_browser.apk"
+    if curl -fsSL -L -o "$TMP_BROWSER" "https://res.viayoo.com/v1/via-release.apk"; then
+        $ADB install -r -g "$TMP_BROWSER" && echo "✅ Đã cài xong trình duyệt Via Browser!" || echo "⚠️ Cài Via Browser gặp cảnh báo."
+        rm -f "$TMP_BROWSER"
     else
-        echo "⚠️ Không lấy được link Cromite mới nhất — bỏ qua."
+        echo "⚠️ Không tải được Via Browser — máy vẫn có sẵn WebView Browser Tester."
     fi
 fi
 

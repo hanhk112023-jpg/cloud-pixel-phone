@@ -102,40 +102,36 @@ impl AdbClient {
         self.run(&["install", "-r", "-g", &path_str], 120).await
     }
 
-    /// Mở nhanh ứng dụng theo alias hoặc package name
+    /// Mở nhanh ứng dụng theo alias hoặc package name (ưu tiên resolve-activity + am start ổn định hơn monkey)
     pub async fn launch_app(&self, app_id: &str) -> Result<(bool, String, String)> {
-        let pkg = resolve_package_name(app_id);
-        let res = self
-            .run(
-                &[
-                    "shell",
-                    "monkey",
-                    "-p",
-                    pkg,
-                    "-c",
-                    "android.intent.category.LAUNCHER",
-                    "1",
-                ],
-                10,
-            )
-            .await?;
-        if !res.0 && (app_id.eq_ignore_ascii_case("chrome") || app_id.eq_ignore_ascii_case("browser")) {
-            return self
-                .run(
-                    &[
-                        "shell",
-                        "monkey",
-                        "-p",
-                        "org.cromite.cromite",
-                        "-c",
-                        "android.intent.category.LAUNCHER",
-                        "1",
-                    ],
-                    10,
-                )
-                .await;
+        let candidates: Vec<&str> =
+            if app_id.eq_ignore_ascii_case("chrome") || app_id.eq_ignore_ascii_case("browser") {
+                vec![
+                    "mark.via.gp",
+                    "com.android.chrome",
+                    "org.cromite.cromite",
+                    "org.chromium.webview_shell",
+                ]
+            } else {
+                vec![resolve_package_name(app_id)]
+            };
+
+        let mut last_res = (false, String::new(), "Không tìm thấy ứng dụng".to_string());
+        for pkg in candidates {
+            let cmd = format!(
+                "ACT=$(cmd package resolve-activity --brief '{0}' 2>/dev/null | tail -n 1); \
+                 if [ -n \"$ACT\" ] && echo \"$ACT\" | grep -q '/'; then am start -n \"$ACT\"; \
+                 else monkey -p '{0}' -c android.intent.category.LAUNCHER 1; fi",
+                pkg
+            );
+            if let Ok(res) = self.run(&["shell", &cmd], 10).await {
+                if res.0 && !res.1.contains("No activities found") && !res.1.contains("Error:") {
+                    return Ok(res);
+                }
+                last_res = res;
+            }
         }
-        Ok(res)
+        Ok(last_res)
     }
 
     /// Thu thập thông số thiết bị (model, Android version, pin, app đang mở)

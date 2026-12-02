@@ -889,30 +889,47 @@ async fn api_set_proxy(
         );
     }
 
-    let val = if proxy.is_empty() { ":0" } else { proxy };
-    match adb
-        .run(&["shell", "settings", "put", "global", "http_proxy", val], 5)
-        .await
-    {
-        Ok((true, _, _)) => (
+    if proxy.is_empty() {
+        state.xray.stop(&adb).await;
+        return (
             StatusCode::OK,
             Json(serde_json::json!({
                 "success": true,
-                "proxy": proxy,
-                "message": if proxy.is_empty() {
-                    "Đã tắt Proxy trên Android".to_string()
-                } else {
-                    format!("Đã gắn Proxy {} lên Android!", proxy)
-                }
+                "proxy": "",
+                "message": "Đã tắt Proxy & khôi phục mạng gốc trên Android"
             })),
-        ),
-        Ok((false, _, err)) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"success": false, "error": err})),
-        ),
+        );
+    }
+
+    match state.xray.start_from_proxy_url(proxy, &adb).await {
+        Ok((profile, ip_info)) => {
+            let ip_str = ip_info
+                .as_ref()
+                .and_then(|v| v.get("ip"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&profile.address);
+            let country = ip_info
+                .as_ref()
+                .and_then(|v| v.get("country"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": true,
+                    "proxy": proxy,
+                    "title": profile.title,
+                    "ip": ip_info,
+                    "message": format!("✅ Đã bật Transparent Proxy {} ({} {})!", profile.title, ip_str, country).trim().to_string()
+                })),
+            )
+        }
         Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"success": false, "error": e.to_string()})),
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "success": false,
+                "error": e.to_string()
+            })),
         ),
     }
 }
