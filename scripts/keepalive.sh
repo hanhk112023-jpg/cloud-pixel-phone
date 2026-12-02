@@ -52,6 +52,16 @@ while true; do
     if ! adb shell getprop sys.boot_completed >/dev/null 2>&1; then
         echo "⚠️ Mất kết nối ADB với emulator, đang thử khôi phục..."
         adb reconnect || true
+        adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+    fi
+
+    # Tự giám sát IP Việt Nam (VMESS_JSON): nếu Xray chưa bật hoặc rớt, tự kích hoạt lại ngay!
+    if [ -n "${VMESS_JSON:-}" ] && [ "$RUST_OK" = "ONLINE" ]; then
+        IP_JSON=$(curl -sS --max-time 6 "http://127.0.0.1:${APP_PORT}/api/ip" 2>/dev/null || true)
+        if ! echo "$IP_JSON" | grep -q '"xray_active":true'; then
+            echo "⚠️ Phát hiện Xray VMess chưa bật — tự động kích hoạt lại Transparent VN IP..."
+            bash "$REPO_DIR/scripts/setup-singapore-ip.sh" "${SG_PROXY:-}" || true
+        fi
     fi
 
     sleep 60

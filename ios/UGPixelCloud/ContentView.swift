@@ -90,54 +90,55 @@ struct ContentView: View {
             haptic(.light)
             selectedTab = index
         }) {
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: active ? .semibold : .regular))
+                    .font(.system(size: 20, weight: active ? .semibold : .regular))
                 Text(title)
-                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                    .font(.system(size: 12, weight: active ? .semibold : .medium))
             }
             .frame(maxWidth: .infinity)
-            .foregroundColor(active ? accentSky : Color.white.opacity(0.45))
+            .padding(.vertical, 2)
+            .foregroundColor(active ? accentSky : Color.white.opacity(0.5))
         }
     }
 
     // =========================================================================
-    // TAB 1: DANH SÁCH MÁY CLOUD + LIVE PREVIEW THẬT
+    // TAB 1: DANH SÁCH MÁY CLOUD + LIVE PREVIEW LỚN SẮC NÉT
     // =========================================================================
     private var devicesTabView: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                // Top Bar tối giản
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 18) {
+                // Top Bar rõ ràng, to dễ bấm
+                HStack(spacing: 12) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(LinearGradient(
                                 colors: [accentCyan, Color(red: 3/255, green: 105/255, blue: 161/255)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ))
-                            .frame(width: 34, height: 34)
+                            .frame(width: 42, height: 42)
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 19, weight: .bold))
                             .foregroundColor(.white)
                     }
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 7) {
                             Text("UGCloud")
-                                .font(.system(size: 18, weight: .bold))
+                                .font(.system(size: 22, weight: .bold))
                                 .foregroundColor(.white)
-                            Text("PRO")
-                                .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(accentCyan.opacity(0.2))
+                            Text("ARM64")
+                                .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(accentCyan.opacity(0.22))
                                 .foregroundColor(accentSky)
-                                .cornerRadius(4)
+                                .cornerRadius(5)
                         }
-                        Text("Redroid AOSP · Rust Low-Latency")
-                            .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.5))
+                        Text("Redroid ARM64 Native · 60 FPS")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(.white.opacity(0.55))
                     }
 
                     Spacer()
@@ -147,9 +148,9 @@ struct ContentView: View {
                         refreshGitHubLive(autoOpen: false)
                     }) {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.85))
-                            .frame(width: 32, height: 32)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                            .frame(width: 38, height: 38)
                             .background(cardElevated)
                             .clipShape(Circle())
                             .overlay(Circle().stroke(strokeSoft, lineWidth: 1))
@@ -160,143 +161,142 @@ struct ContentView: View {
                         showAddSheet = true
                     }) {
                         Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 17, weight: .bold))
                             .foregroundColor(.white)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 38, height: 38)
                             .background(accentCyan)
                             .clipShape(Circle())
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, 6)
 
-                // HERO LIVE DEVICE CARD (CÓ ẢNH CHỤP MÀN HÌNH THẬT)
-                VStack(spacing: 12) {
-                    HStack(alignment: .top, spacing: 12) {
-                        // Khung xem trước màn hình thật trực tiếp từ Android
+                // HERO LIVE DEVICE CARD LỚN (CÓ ẢNH CHỤP MÀN HÌNH THẬT)
+                VStack(spacing: 16) {
+                    HStack(alignment: .top, spacing: 14) {
+                        // Khung xem trước màn hình thật lớn rõ
                         ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(Color.black)
-                                .frame(width: 82, height: 172)
+                                .frame(width: 112, height: 228)
 
                             if let img = livePreviewImage {
                                 Image(uiImage: img)
                                     .resizable()
                                     .scaledToFill()
-                                    .frame(width: 82, height: 172)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .frame(width: 112, height: 228)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             } else {
-                                VStack(spacing: 6) {
+                                VStack(spacing: 8) {
                                     Image(systemName: "iphone.gen3")
-                                        .font(.system(size: 22))
-                                        .foregroundColor(accentSky.opacity(0.75))
+                                        .font(.system(size: 28))
+                                        .foregroundColor(accentSky.opacity(0.8))
                                     Text(liveAndroidVer)
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundColor(.white.opacity(0.7))
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(.white.opacity(0.75))
                                 }
                             }
                         }
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(Color.white.opacity(0.16), lineWidth: 1.2)
                         )
 
-                        // Thông số live real-time
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack(spacing: 5) {
+                        // Thông số live real-time to rõ
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack(spacing: 6) {
                                 Circle()
                                     .fill(liveURL.isEmpty ? Color.orange : accentEmerald)
-                                    .frame(width: 7, height: 7)
+                                    .frame(width: 8, height: 8)
                                 Text(liveURL.isEmpty ? "NGOẠI TUYẾN" : "ONLINE 24/7")
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                                     .foregroundColor(liveURL.isEmpty ? Color.orange : accentEmerald)
 
                                 Spacer()
 
                                 if let ms = livePingMs {
                                     Text("\(ms)ms")
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background((ms < 120 ? accentEmerald : Color.orange).opacity(0.16))
+                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background((ms < 120 ? accentEmerald : Color.orange).opacity(0.18))
                                         .foregroundColor(ms < 120 ? accentEmerald : Color.orange)
-                                        .cornerRadius(5)
+                                        .cornerRadius(6)
                                 }
                             }
 
                             Text(liveModel)
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 19, weight: .bold))
                                 .foregroundColor(.white)
                                 .lineLimit(1)
 
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 miniPill(liveAndroidVer, tint: accentSky)
-                                miniPill(liveResolution, tint: .white.opacity(0.75))
                                 miniPill("ARM64", tint: accentEmerald)
                             }
 
+                            miniPill(liveResolution, tint: .white.opacity(0.82))
+
                             // IP thực tế của máy Android
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Image(systemName: "network")
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 12))
                                     .foregroundColor(accentSky)
                                 Text(liveIPText)
-                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.white.opacity(0.78))
-                                    .lineLimit(1)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .lineLimit(2)
                             }
                             .padding(.top, 2)
 
                             Text(liveURL.isEmpty ? "Chưa tìm thấy link live" : liveURL.replacingOccurrences(of: "https://", with: ""))
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.38))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.42))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-
-                            Spacer(minLength: 4)
-
-                            // Nút vào máy gọn gàng ngay trong card
-                            Button(action: {
-                                haptic(.medium)
-                                if !liveURL.isEmpty {
-                                    openServer(liveURL)
-                                } else {
-                                    refreshGitHubLive(autoOpen: true)
-                                }
-                            }) {
-                                HStack(spacing: 6) {
-                                    if fetchingLive {
-                                        ProgressView().progressViewStyle(CircularProgressViewStyle(tint: .white)).scaleEffect(0.75)
-                                    } else {
-                                        Image(systemName: "play.fill")
-                                            .font(.system(size: 11))
-                                    }
-                                    Text("Mở Máy Cloud")
-                                        .font(.system(size: 13, weight: .bold))
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(LinearGradient(
-                                    colors: [accentCyan, Color(red: 2/255, green: 132/255, blue: 199/255)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                ))
-                                .foregroundColor(.white)
-                                .cornerRadius(10)
-                            }
                         }
+                    }
+
+                    // Nút vào máy full-width to, dễ bấm
+                    Button(action: {
+                        haptic(.medium)
+                        if !liveURL.isEmpty {
+                            openServer(liveURL)
+                        } else {
+                            refreshGitHubLive(autoOpen: true)
+                        }
+                    }) {
+                        HStack(spacing: 8) {
+                            if fetchingLive {
+                                ProgressView().progressViewStyle(CircularProgressViewStyle(tint: .white)).scaleEffect(0.85)
+                            } else {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 14))
+                            }
+                            Text("Mở Điện Thoại Cloud")
+                                .font(.system(size: 16, weight: .bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(LinearGradient(
+                            colors: [accentCyan, Color(red: 2/255, green: 132/255, blue: 199/255)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ))
+                        .foregroundColor(.white)
+                        .cornerRadius(13)
                     }
 
                     if let msg = statusMessage {
                         Text(msg)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12.5))
                             .foregroundColor(Color(red: 248/255, green: 113/255, blue: 113/255))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(14)
+                .padding(16)
                 .background(cardSurface)
-                .cornerRadius(16)
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(strokeSoft, lineWidth: 1))
+                .cornerRadius(18)
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(strokeSoft, lineWidth: 1))
 
                 // MÁY CHỦ VPS / LINK ĐÃ LƯU
                 VStack(alignment: .leading, spacing: 8) {
@@ -512,37 +512,39 @@ struct ContentView: View {
                     reloadTrigger: $reloadTrigger,
                     isLoading: $webLoading
                 )
-                .ignoresSafeArea()
+                .frame(width: geo.size.width, height: geo.size.height)
+                .ignoresSafeArea(.all)
 
                 if webLoading {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 10) {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle(tint: accentSky))
+                            .scaleEffect(1.15)
                         Text("Đang kết nối...")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.9))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.92))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Color.black.opacity(0.75))
-                    .cornerRadius(12)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .background(Color.black.opacity(0.78))
+                    .cornerRadius(14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
                 // Khay nút siêu mảnh ở mép trái (36% chiều cao) — không bao giờ đè lên thanh trạng thái hay bottom sheet!
-                HStack(spacing: 5) {
-                    // Thanh nắm siêu mảnh 4pt x 36pt
+                HStack(spacing: 6) {
+                    // Thanh nắm siêu mảnh 4.5pt x 42pt
                     Button(action: toggleEdgeTray) {
                         Capsule()
-                            .fill(Color.white.opacity(showEdgeTray ? 0.85 : 0.34))
-                            .frame(width: 4, height: 36)
+                            .fill(Color.white.opacity(showEdgeTray ? 0.9 : 0.38))
+                            .frame(width: 4.5, height: 42)
                             .padding(.vertical, 10)
                             .padding(.horizontal, 6)
                             .contentShape(Rectangle())
                     }
 
                     if showEdgeTray {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             trayIconButton(icon: "arrow.clockwise", tint: .white) {
                                 reloadTrigger += 1
                                 hideEdgeTray()
@@ -561,18 +563,21 @@ struct ContentView: View {
                                 refreshGitHubLive(autoOpen: false)
                             }
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(Color(red: 10/255, green: 15/255, blue: 24/255).opacity(0.86))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color(red: 10/255, green: 15/255, blue: 24/255).opacity(0.88))
                         .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
                         .transition(.move(edge: .leading).combined(with: .opacity))
                     }
                 }
-                .position(x: showEdgeTray ? 78 : 10, y: geo.size.height * 0.36)
+                .position(x: showEdgeTray ? 88 : 11, y: geo.size.height * 0.36)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .background(Color.black)
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
+        .edgesIgnoringSafeArea(.all)
         .statusBar(hidden: true)
     }
 
@@ -582,10 +587,10 @@ struct ContentView: View {
             action()
         }) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 14, weight: .bold))
                 .foregroundColor(tint)
-                .frame(width: 28, height: 28)
-                .background(Color.white.opacity(0.08))
+                .frame(width: 32, height: 32)
+                .background(Color.white.opacity(0.09))
                 .clipShape(Circle())
         }
     }
@@ -612,12 +617,12 @@ struct ContentView: View {
 
     private func miniPill(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .background(tint.opacity(0.14))
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(tint.opacity(0.15))
             .foregroundColor(tint)
-            .cornerRadius(5)
+            .cornerRadius(6)
     }
 
     // =========================================================================

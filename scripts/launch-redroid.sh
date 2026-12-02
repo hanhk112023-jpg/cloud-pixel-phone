@@ -279,6 +279,12 @@ echo "   Model   : $($ADB shell getprop ro.product.model | tr -d '\r') ($DEVICE_
 echo "   ABI     : $($ADB shell getprop ro.product.cpu.abilist | tr -d '\r')"
 echo "   Screen  : $($ADB shell wm size | tr -d '\r')"
 
+# Kích hoạt ngay IP Việt Nam (VMESS_JSON) TRƯỚC khi cài APK để người dùng mở máy sớm không bao giờ gặp IP Mỹ bị chặn 451!
+if [ -n "${VMESS_JSON:-}" ] && [ -x "$(dirname "$0")/setup-singapore-ip.sh" ]; then
+    echo "🇻🇳 Kích hoạt sớm Transparent VN VMess ngay khi Android vừa lên..."
+    bash "$(dirname "$0")/setup-singapore-ip.sh" "${SG_PROXY:-}" || true
+fi
+
 echo "============================================================"
 echo "🌐 [5/5] Cài sẵn trình duyệt Via Browser (Chromium WebView siêu nhẹ) & App yêu cầu"
 echo "============================================================"

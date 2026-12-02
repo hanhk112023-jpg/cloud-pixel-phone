@@ -30,16 +30,28 @@ struct CloudWebView: UIViewRepresentable {
         config.allowsAirPlayForMediaPlayback = false
         config.allowsPictureInPictureMediaPlayback = false
 
-        // Đồng bộ chế độ hiển thị Vừa khít / Tràn viền & chặn zoom trình duyệt iOS
+        // Đồng bộ chế độ hiển thị Vừa khít / Tràn viền, chặn zoom iOS & ẩn hoàn toàn phần tử [hidden] (như badge AUTO)
         let fitValue = edgeToEdgeFit ? "fill" : "contain"
         let js = """
         try { localStorage.setItem('ug_display_fit', '\(fitValue)'); } catch(e) {}
         document.addEventListener('gesturestart', function(e) { e.preventDefault(); }, { passive: false });
+        (function(){
+          var st = document.createElement('style');
+          st.textContent = '[hidden]{display:none!important;} html,body{width:100vw!important;height:100vh!important;height:100dvh!important;margin:0!important;padding:0!important;background:#000!important;overflow:hidden!important;}';
+          (document.head || document.documentElement).appendChild(st);
+        })();
         """
-        let userScript = WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        let userScript = WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        let earlyScript = WKUserScript(
+            source: "try { localStorage.setItem('ug_display_fit', '\(fitValue)'); } catch(e) {}",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(earlyScript)
         config.userContentController.addUserScript(userScript)
 
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = WKWebView(frame: UIScreen.main.bounds, configuration: config)
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = true
         webView.backgroundColor = .black

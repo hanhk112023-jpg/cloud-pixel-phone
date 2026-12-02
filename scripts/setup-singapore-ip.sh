@@ -15,24 +15,25 @@ echo "============================================================"
 echo "🇻🇳🇸🇬 Thiết lập IP khu vực cho Cloud Phone (VMess / WireGuard / Proxy)"
 echo "============================================================"
 
-# 1. Nếu có Secret VMESS_JSON (Shadowrocket JSON hoặc vmess://) -> kích hoạt ngay Xray-core qua Rust API!
+# 1. Nếu có Secret VMESS_JSON (Shadowrocket JSON hoặc vmess://) -> kích hoạt ngay Xray-core qua Rust API (tự thử lại 3 lần)!
 if [ -n "$VMESS_JSON" ]; then
     echo "🚀 Phát hiện Secret VMESS_JSON — đang kích hoạt Xray VMess & gắn IP cho Android..."
     PAYLOAD=$(python3 -c 'import json,os; print(json.dumps({"config": os.environ["VMESS_JSON"]}))' 2>/dev/null || \
         node -e 'console.log(JSON.stringify({config: process.env.VMESS_JSON}))' 2>/dev/null || true)
-    if [ -n "$PAYLOAD" ]; then
-        curl -s -X POST "http://127.0.0.1:${APP_PORT}/api/vmess" \
-            -H "Content-Type: application/json" \
-            -d "$PAYLOAD" || true
-        echo ""
-    else
-        # Fallback không cần python3/node bằng file JSON tạm
+    if [ -z "$PAYLOAD" ]; then
         ESC=$(printf '%s' "$VMESS_JSON" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' ')
-        curl -s -X POST "http://127.0.0.1:${APP_PORT}/api/vmess" \
-            -H "Content-Type: application/json" \
-            -d "{\"config\":\"${ESC}\"}" || true
-        echo ""
+        PAYLOAD="{\"config\":\"${ESC}\"}"
     fi
+    for attempt in 1 2 3; do
+        RESP=$(curl -sS --max-time 35 -X POST "http://127.0.0.1:${APP_PORT}/api/vmess" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" 2>&1 || true)
+        echo "   [Lần ${attempt}] ${RESP}"
+        if echo "$RESP" | grep -q '"success":true'; then
+            break
+        fi
+        sleep 2
+    done
 fi
 
 # 2. Nếu có cấu hình WireGuard (Secret WG_CONFIG_B64)
